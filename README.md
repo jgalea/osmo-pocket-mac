@@ -3,7 +3,7 @@
 # osmo-pocket-mac
 
 [![License](https://img.shields.io/badge/LICENSE-Apache--2.0-5C9E31?style=for-the-badge)](LICENSE)
-[![Built by](https://img.shields.io/badge/BUILT%20BY-JEAN%20GALEA-8A2BE2?style=for-the-badge)](https://jeangalea.com)
+[![Built by](https://img.shields.io/badge/BUILT%20BY-JEAN%20GALEA-8A2BE2?style=for-the-badge)](https://github.com/jgalea)
 
 **Control a DJI Osmo Pocket from your Mac: status, recording and clip list, from Swift or the command line.**
 
@@ -48,7 +48,7 @@ pocket wifi-forget
 $ pocket status --json
 {
   "charging" : false,
-  "host" : "192.0.2.10",
+  "host" : "camera.example",
   "isPhotoMode" : false,
   "isRecording" : false,
   "mode" : "Video",

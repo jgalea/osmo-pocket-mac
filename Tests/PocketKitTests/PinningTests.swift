@@ -64,7 +64,7 @@ import Testing
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("pocket/station.json")
-        try StationCache(host: "192.0.2.1", identity: [1, 2, 3]).save(to: url)
+        try StationCache(host: "camera.example", identity: [1, 2, 3]).save(to: url)
         #expect(try mode(url.deletingLastPathComponent()) == 0o700)
         #expect(try mode(url) == 0o600)
     }
@@ -78,7 +78,7 @@ import Testing
                                                 attributes: [.posixPermissions: 0o755])
         try Data("{}".utf8).write(to: url)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
-        try StationCache(host: "192.0.2.1", identity: [1]).save(to: url)
+        try StationCache(host: "camera.example", identity: [1]).save(to: url)
         #expect(try mode(dir) == 0o700)
         #expect(try mode(url) == 0o600)
     }
@@ -88,10 +88,10 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("station.json")
         let id = UUID().uuidString
-        try StationCache(host: "192.0.2.1", identity: [1], modelId: 7, peripheralId: id).save(to: url)
+        try StationCache(host: "camera.example", identity: [1], modelId: 7, peripheralId: id).save(to: url)
         #expect(StationCache.load(from: url)?.peripheralId == id)
 
-        let old = #"{"host":"192.0.2.1","identityHash":"ab"}"#
+        let old = #"{"host":"camera.example","identityHash":"ab"}"#
         try Data(old.utf8).write(to: url)
         let loaded = try #require(StationCache.load(from: url))
         #expect(loaded.peripheralId == nil)
@@ -101,7 +101,7 @@ import Testing
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("station.json")
-        try StationCache(host: "192.0.2.1", identity: [1], peripheralId: UUID().uuidString).save(to: url)
+        try StationCache(host: "camera.example", identity: [1], peripheralId: UUID().uuidString).save(to: url)
         Pocket.forgetWiFi(cacheURL: url)
         #expect(StationCache.load(from: url) == nil)
     }

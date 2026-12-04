@@ -90,9 +90,9 @@ import Testing
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("pocket-cache-\(UUID()).json")
         defer { try? FileManager.default.removeItem(at: url) }
         let id: [UInt8] = [0, 3, 0, 0x41, 0x42, 0x43]
-        try StationCache(host: "192.0.2.50", identity: id, modelId: 0x2A).save(to: url)
+        try StationCache(host: "camera.example", identity: id, modelId: 0x2A).save(to: url)
         let loaded = try #require(StationCache.load(from: url))
-        #expect(loaded.host == "192.0.2.50")
+        #expect(loaded.host == "camera.example")
         #expect(loaded.modelId == 0x2A)
         #expect(loaded.matches(id))
         #expect(!loaded.matches([0, 3, 0, 0x41, 0x42, 0x44]))
