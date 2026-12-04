@@ -10,6 +10,8 @@ commands:
   start  [--force]                 start recording
   stop                             stop recording
   clips  [--json]                  newest clips on the camera
+  download NAME... [--to DIR]      copy clips to DIR (default: current directory)
+  delete NAME... [--yes]           delete clips by exact name, after a y/N confirmation
   scan   [--seconds N] [--json]    find cameras over Bluetooth
   wifi-restore                     put the camera back on its own access point
   forget                           drop the cached camera address and the pinned camera
@@ -17,9 +19,9 @@ commands:
 
 options:
   --name TEXT    match the camera's Bluetooth name (default "pocket")
-  --yes          confirm pinning the camera on first pairing (for scripts)
+  --yes          confirm pinning the camera on first pairing, and deletes (for scripts)
   --no-cache     skip the cached address and find the camera again
-  --json         machine-readable output (status, clips, record, scan)
+  --json         machine-readable output (status, clips, record, scan, download, delete)
   --verbose      progress on stderr
 
 The first connect asks you to confirm the camera (name and model) and pins it; Wi-Fi details only
@@ -38,6 +40,8 @@ struct Arguments {
     var yes = false
     var seconds: Double?
     var name: String?
+    var to: String?
+    var clips: [String] = []
 
     init?(_ raw: [String]) {
         guard let first = raw.first else { return nil }
@@ -56,7 +60,12 @@ struct Arguments {
             case "--name":
                 guard let v = rest.popFirst(), !v.isEmpty else { return nil }
                 name = v
-            default: return nil
+            case "--to":
+                guard let v = rest.popFirst(), !v.isEmpty else { return nil }
+                to = v
+            default:
+                guard ["delete", "download"].contains(command), !arg.hasPrefix("-") else { return nil }
+                clips.append(arg)
             }
         }
     }
@@ -102,7 +111,8 @@ func run(_ args: Arguments) async throws {
     case "wifi-restore":
         try await Pocket.restoreWiFi(options)
         print("camera Wi-Fi back to its own access point")
-    case "status", "record", "start", "stop", "clips":
+    case "status", "record", "start", "stop", "clips", "download", "delete":
+        if ["download", "delete"].contains(args.command), args.clips.isEmpty { throw UsageError() }
         let camera = try await Pocket.connect(options)
         defer { camera.close() }
         try await runConnected(args, camera)
@@ -132,6 +142,36 @@ func runConnected(_ args: Arguments, _ camera: Pocket) async throws {
             print("new clips: \(clips.count)")
             clips.forEach { print("  " + $0.textLine) }
         }
+    case "download":
+        let directory = URL(fileURLWithPath: args.to ?? ".", isDirectory: true)
+        let results = try await camera.download(args.clips, to: directory) { name, received, expected in
+            let percent = expected > 0 ? received * 100 / expected : 0
+            let end = received == expected ? "\n" : ""
+            FileHandle.standardError.write(Data(
+                "\r\(name)  \(percent)%  \(received / 1_048_576) / \(expected / 1_048_576) MB\(end)".utf8))
+        }
+        if args.json { try printJSON(results) } else {
+            results.forEach { print("\($0.file)\t\($0.sizeBytes) bytes") }
+        }
+    case "delete":
+        let targets = try await camera.clipsToDelete(args.clips)
+        targets.forEach { fail("will delete: \($0.textLine)") }
+        if !args.yes {
+            guard isatty(STDIN_FILENO) != 0 else { throw PocketError.notReady("pass --yes to delete without a terminal") }
+            FileHandle.standardError.write(Data("Delete \(targets.count) clip(s) from the camera? [y/N] ".utf8))
+            guard ["y", "yes"].contains(readLine()?.lowercased() ?? "") else {
+                print("nothing deleted")
+                return
+            }
+        }
+        let results = try await camera.delete(args.clips)
+        if args.json { try printJSON(results) } else {
+            for r in results {
+                let state = r.gone.map { $0 ? "gone" : "still on camera" } ?? "unknown (could not list again)"
+                print("\(r.path)\t\(state)")
+            }
+        }
+        if results.contains(where: { $0.gone != true }) { exit(1) }
     default:
         throw UsageError()
     }

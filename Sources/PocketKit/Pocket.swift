@@ -24,6 +24,7 @@ public final class Pocket {
     private let link: Datalink
     private let model: CameraModel?
     private var status = CameraStatus()
+    private var actionCounter: UInt32 = 1
     var ackTimeout: TimeInterval = 4
     var confirmTimeout: TimeInterval = 5
 
@@ -193,6 +194,99 @@ public final class Pocket {
     /// The newest page of clips from each storage.
     public func clips() async throws -> [Clip] {
         try await MediaList.newest(link).map(Clip.init)
+    }
+
+    /// The clips `delete` would remove, resolved against a fresh listing. Throws, changing
+    /// nothing, unless every name matches exactly one deletable clip.
+    public func clipsToDelete(_ names: [String]) async throws -> [Clip] {
+        try DeleteGuard.resolve(names, in: try await MediaList.newest(link)).map(Clip.init)
+    }
+
+    /// Deletes the named clips (OpenCine's `0x00/0x28`) inside playback, as the official app does,
+    /// then lists again to see which are gone. Every name must pass the delete guard against a
+    /// fresh listing before any delete is sent. Refuses while the camera is recording.
+    public func delete(_ names: [String]) async throws -> [DeleteResult] {
+        await awaitStatus(4)
+        guard status.recordingReported, !status.isRecording else {
+            throw PocketError.notReady("camera is recording or its state is unknown; not deleting")
+        }
+        let targets = try DeleteGuard.resolve(names, in: try await MediaList.newest(link))
+        let wasInPlayback = status.inPlayback
+        if !wasInPlayback { await enterPlayback() }
+        var acknowledged: [Bool] = []
+        for file in targets {
+            let frame = Commands.deleteMedia(handle: file.handle, counter: nextActionCounter())
+            let reply = try? await link.request(frame, timeout: 2, label: "delete ack")
+            acknowledged.append(reply.map {
+                CameraReply.parse($0.payload).isSuccess || $0.payload.starts(with: [0, 0])
+            } ?? false)
+        }
+        if !wasInPlayback { await exitPlayback() }
+        try? await Task.sleep(for: .seconds(1))
+        let remaining = (try? await MediaList.newest(link)).map { Set($0.map(\.id)) }
+        return zip(targets, acknowledged).map { file, acked in
+            let clip = Clip(file)
+            return DeleteResult(
+                name: clip.name, path: clip.path, store: clip.store, acknowledged: acked,
+                gone: remaining.map { !$0.contains(file.id) })
+        }
+    }
+
+    private func nextActionCounter() -> UInt32 {
+        let value = actionCounter
+        actionCounter &+= 1
+        if actionCounter == 0 { actionCounter = 1 }
+        return value
+    }
+
+    private func enterPlayback() async {
+        for _ in 1...3 {
+            let reply = try? await link.request(Commands.enterPlayback(seq: 0), timeout: 0.9, label: "playback")
+            if reply.map({ CameraReply.parse($0.payload).isSuccess }) == true || status.inPlayback { return }
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+    }
+
+    private func exitPlayback() async {
+        for _ in 1...MediaLiveResume.maxExitAttempts {
+            _ = try? await link.request(Commands.exitPlayback(seq: 0), timeout: 0.9, label: "leave playback")
+            if await wait(1, until: { !$0.inPlayback }) { return }
+        }
+    }
+
+    // MARK: - download
+
+    /// Downloads the named clips over HTTP from the camera's media server (OpenCine's `/v2`
+    /// route and storage order) into `directory`. Each file lands atomically, only after its
+    /// size matches the listing.
+    public func download(
+        _ names: [String], to directory: URL,
+        progress: (@Sendable (_ name: String, _ received: UInt64, _ expected: UInt64) -> Void)? = nil
+    ) async throws -> [DownloadResult] {
+        await awaitStatus(2)
+        let targets = try ClipMatch.exact(names, in: try await MediaList.newest(link))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var results: [DownloadResult] = []
+        for file in targets {
+            let name = Sanitize.text(file.filename)
+            let destination = directory.appendingPathComponent(name)
+            var perFile: MediaDownload.Progress?
+            if let progress { perFile = { progress(name, $0, $1) } }
+            try await MediaDownload.fetch(
+                mediaURLs(for: file), expected: file.sizeBytes, to: destination, progress: perFile)
+            results.append(DownloadResult(name: name, file: destination.path, sizeBytes: file.sizeBytes))
+        }
+        return results
+    }
+
+    func mediaURLs(for file: MediaFile) -> [URL] {
+        let policy = DJIMediaSourcePolicy(
+            model: model, inPlayback: status.inPlayback, internalTotalMB: status.storageTotalMb)
+        let first = DJIMediaHTTPSource().resolvedStorage(for: file, singleSDStorage: policy.singleSDStorage ?? false)
+        let route = MediaHTTP.Route(host: host, addressing: .storageQuery)
+        return [first, first == 0 ? 1 : 0].compactMap {
+            MediaHTTP.pathURL(storage: $0, path: MediaHTTP.deliveryPath(file), route: route)
+        }
     }
 
     public func close() { link.close() }

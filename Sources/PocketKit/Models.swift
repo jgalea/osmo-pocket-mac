@@ -16,6 +16,13 @@ public enum PocketError: Error, CustomStringConvertible, Sendable {
     case pinnedCameraAbsent
     case pinNotConfirmed(String)
     case mediaListTooLarge
+    case noClipNamed
+    case clipNotFound(String)
+    case clipAmbiguous(String)
+    case clipNotDeletable(String)
+    case fileExists(String)
+    case downloadStatus(Int)
+    case downloadSize(expected: UInt64, got: UInt64)
 
     public var description: String {
         switch self {
@@ -36,6 +43,13 @@ public enum PocketError: Error, CustomStringConvertible, Sendable {
             "the pinned camera is not in range; switch it on, or run `pocket forget` to pair a different one"
         case .pinNotConfirmed(let s): s
         case .mediaListTooLarge: "the camera's media list exceeded the size limit"
+        case .noClipNamed: "name at least one clip"
+        case .clipNotFound(let s): "no clip named exactly \"\(s)\" in the camera's listing; nothing was changed"
+        case .clipAmbiguous(let s): "\"\(s)\" is on both storages; nothing was changed"
+        case .clipNotDeletable(let s): "\"\(s)\" has no unique handle the camera vouched for; nothing was changed"
+        case .fileExists(let s): "\(s) already exists"
+        case .downloadStatus(let code): "camera answered HTTP \(code)"
+        case .downloadSize(let expected, let got): "download size \(got) bytes does not match the listing's \(expected)"
         }
     }
 }
@@ -122,4 +136,20 @@ public struct Clip: Codable, Equatable, Hashable, Sendable {
     public var textLine: String {
         "\(path)\t\(durationSeconds)s\t\(sizeBytes / 1_048_576) MB\t\(store.rawValue)"
     }
+}
+
+public struct DeleteResult: Codable, Equatable, Sendable {
+    public let name: String
+    public let path: String
+    public let store: Clip.Store
+    /// The camera acknowledged the delete command.
+    public let acknowledged: Bool
+    /// Absent from a fresh listing afterwards; nil when that listing failed.
+    public let gone: Bool?
+}
+
+public struct DownloadResult: Codable, Equatable, Sendable {
+    public let name: String
+    public let file: String
+    public let sizeBytes: UInt64
 }
