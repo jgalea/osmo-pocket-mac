@@ -1,0 +1,22 @@
+pocket
+Copyright 2026 Jean Galea
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The camera protocol implementation builds on OpenCine
+(https://github.com/erik-sutton95/OpenCine, Apache-2.0), pinned at commit
+cb2c8653cdbe084fab6d3dd41fa4c36b7a3715d2.
+
+OpenCine
+Copyright 2026 Erik Sutton and OpenCine contributors
+
+The OpenCineDJI product supplies the DUML framing, command builders, status decoding and station
+join sequence. The datalink in Sources/PocketKit/Datalink.swift, the LAN sweep and the Bluetooth
+link are macOS ports of OpenCine's iOS implementations (DjiAppleDatalink,
+DjiAppleNetworkDiscovery, DjiAppleBluetoothLink, DjiAppleMediaService).
+
+This project is not affiliated with or endorsed by SZ DJI Technology Co., Ltd.
+"DJI", "Osmo", "Osmo Pocket", and "Mimo" are trademarks of SZ DJI Technology Co., Ltd.,
+used for identification only.
+No DJI SDK or proprietary DJI documentation is included in, distributed with, or required
+by this project.

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>dev.pocketkit.pocket</string>
+    <key>CFBundleName</key>
+    <string>pocket</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>pocket talks to a DJI Osmo Pocket camera over Bluetooth.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>pocket controls a DJI Osmo Pocket camera on your Wi-Fi network.</string>
+</dict>
+</plist>

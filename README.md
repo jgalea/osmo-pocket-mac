@@ -1,0 +1,88 @@
+<div align="center">
+
+<!-- TODO: badge URLs point at the repo that does not exist yet; verify each resolves before publishing -->
+
+# osmo-pocket-mac
+
+[![Docs](https://img.shields.io/badge/DOCS-TODO-F5A623?style=for-the-badge)](https://github.com/jgalea/osmo-pocket-mac#readme)
+[![License](https://img.shields.io/badge/LICENSE-Apache--2.0-5C9E31?style=for-the-badge)](LICENSE)
+[![Built by](https://img.shields.io/badge/BUILT%20BY-TODO-8A2BE2?style=for-the-badge)](https://github.com/jgalea/osmo-pocket-mac)
+
+**Control a DJI Osmo Pocket from your Mac: status, recording and clip list, from Swift or the command line.**
+
+</div>
+
+`pocket` is an unofficial tool, not affiliated with or endorsed by DJI. Osmo and Osmo Pocket are trademarks of DJI. It pairs with the camera over Bluetooth, puts it on your home Wi-Fi, and talks to it over the network from then on. It has been tested on the Osmo Pocket 4. The protocol comes from [OpenCine](https://github.com/erik-sutton95/OpenCine).
+
+## Install
+
+Requires macOS 13+ and Swift 6.
+
+```
+swift build -c release
+cp .build/release/pocket /usr/local/bin/
+```
+
+Store your Wi-Fi details once. The password prompt keeps it out of shell history:
+
+```
+security add-generic-password -s pocket-home-wifi -a '<your Wi-Fi name>' -w
+```
+
+Close DJI Mimo on any phone connected to the camera, switch the camera on, and run `pocket status`. The first run pairs over Bluetooth (accept the prompt on the camera if it shows one), joins the camera to your network and caches its address. Later runs skip Bluetooth and finish in under a second when the camera is idle.
+
+## Commands
+
+```
+pocket status [--json]
+pocket record [--seconds N] [--force]
+pocket start [--force]
+pocket stop
+pocket clips [--json]
+pocket scan [--seconds N] [--json]
+pocket wifi-restore
+pocket wifi-forget
+```
+
+`--name TEXT` picks a camera by Bluetooth name, `--no-cache` forces a fresh lookup, `--verbose` prints progress to stderr.
+
+```
+$ pocket status --json
+{
+  "charging" : false,
+  "host" : "192.0.2.10",
+  "isPhotoMode" : false,
+  "isRecording" : false,
+  "mode" : "Video",
+  "model" : "Osmo Pocket 4",
+  "recordElapsedSeconds" : 0,
+  "storageFreeMB" : 109911,
+  "storageTotalMB" : 109917
+}
+```
+
+`record` and `start` refuse a camera that is already recording or in a photo mode unless you pass `--force`. `wifi-restore` returns the camera to its own access point.
+
+## Library
+
+```swift
+import PocketKit
+
+let camera = try await Pocket.connect()
+let status = await camera.status()
+try await camera.startRecording()
+try await camera.stopRecording()
+let clips = try await camera.clips()
+camera.close()
+```
+
+`Pocket.discover()` scans over Bluetooth, `Pocket.restoreWiFi()` and `Pocket.forgetWiFi()` undo the station setup. `Pocket.ConnectOptions` carries the name filter, cache location and a progress callback. Everything the library returns from the camera is reduced to printable ASCII.
+
+## Notes
+
+- Only status, clip listing, record start/stop and the Wi-Fi role are used. Nothing formats, resets or updates the camera.
+- Your Wi-Fi details are read from the Keychain into memory and sent to the camera over Bluetooth. They are never printed or written to disk.
+
+## Licence
+
+Apache-2.0. See [NOTICE](NOTICE) for OpenCine's attribution and the DJI trademark statement.

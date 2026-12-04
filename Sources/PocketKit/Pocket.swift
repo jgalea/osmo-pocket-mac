@@ -1,0 +1,208 @@
+import Foundation
+import OpenCineDJI
+
+/// A DJI Osmo Pocket on the local network, controlled over its Wi-Fi datalink.
+@MainActor
+public final class Pocket {
+    public typealias Log = @MainActor (String) -> Void
+
+    public struct ConnectOptions: Sendable {
+        public var nameFilter = "pocket"
+        public var scanSeconds: TimeInterval = 8
+        public var useCache = true
+        public var cacheURL = StationCache.defaultURL
+        public var log: Log = { _ in }
+
+        public init() {}
+    }
+
+    public let host: String
+    private let link: Datalink
+    private let model: CameraModel?
+    private var status = CameraStatus()
+    var ackTimeout: TimeInterval = 4
+    var confirmTimeout: TimeInterval = 5
+
+    init(link: Datalink, host: String, model: CameraModel?) {
+        self.link = link
+        self.host = host
+        self.model = model
+        link.onFrame = { [weak self] f in
+            guard let self else { return }
+            CameraStatusDecoder.apply(f, to: &status, model: self.model)
+        }
+        link.completeRegistration(subscriptionKeys: Commands.subscriptionKeys(for: model))
+    }
+
+    // MARK: - discover and connect
+
+    /// Scans for DJI cameras over Bluetooth.
+    public static func discover(
+        seconds: TimeInterval = 6, nameFilter: String? = nil
+    ) async throws -> [DiscoveredCamera] {
+        try await BluetoothSession.scan(link: BleLink(), seconds: seconds, nameFilter: nameFilter).map {
+            DiscoveredCamera(
+                name: Sanitize.text($0.name), rssi: $0.rssi, model: Sanitize.text($0.model.name),
+                modelId: $0.modelId, id: $0.peripheral.identifier.uuidString)
+        }
+    }
+
+    /// Connects to the camera. Tries the cached Wi-Fi address first; when that does not answer
+    /// as the same camera, pairs over Bluetooth, puts the camera on the home network if it is
+    /// not there already, and finds it with a subnet sweep.
+    public static func connect(_ options: ConnectOptions = ConnectOptions()) async throws -> Pocket {
+        if options.useCache, let cache = StationCache.load(from: options.cacheURL) {
+            options.log("trying last verified address")
+            if let pocket = await openCached(cache, log: options.log) { return pocket }
+            options.log("last address did not verify; finding the camera again")
+        }
+        let ble = BluetoothSession(nameFilter: options.nameFilter, log: options.log)
+        defer { ble.close() }
+        let found = try await StationLinker(ble: ble, options: options).open()
+        try? StationCache(host: found.host, identity: found.identity, modelId: ble.modelId)
+            .save(to: options.cacheURL)
+        options.log("datalink up, identity verified")
+        return Pocket(link: found.link, host: found.host, model: ble.model)
+    }
+
+    static func openCached(
+        _ cache: StationCache, port: UInt16 = 9004, pokePort: UInt16? = 7001, log: @escaping Log = { _ in }
+    ) async -> Pocket? {
+        // A session closed a moment ago keeps the camera busy for about 4 s, so a cached
+        // connect waits longer for the handshake than a first connect does.
+        let model = CameraModel.resolve(modelId: cache.modelId, name: nil)
+        guard let link = await verifiedLink(
+            host: cache.host, token: model.pairingToken, port: port, pokePort: pokePort,
+            handshakeAttempts: 24, log: log,
+            matches: { cache.matches($0) })
+        else { return nil }
+        return Pocket(link: link, host: cache.host, model: model)
+    }
+
+    /// An unregistered datalink to `host`, kept only when its `07/07` reply passes `matches`
+    /// (upstream's station identity check).
+    static func verifiedLink(
+        host: String, token: String, port: UInt16 = 9004, pokePort: UInt16? = 7001,
+        handshakeAttempts: Int = 10, log: Log, matches: ([UInt8]) -> Bool
+    ) async -> Datalink? {
+        let link = Datalink(host: host, pairingToken: token, port: port, pokePort: pokePort)
+        do {
+            try await link.open(register: false, handshakeAttempts: handshakeAttempts)
+            let reply = try await link.request(Commands.getWifiSsid(id: 0), timeout: 6, label: "identity over Wi-Fi")
+            if matches(reply.payload) { return link }
+            log("\(host) answered but is not this camera")
+        } catch {
+            log("\(host) did not verify (\(error))")
+        }
+        link.close()
+        return nil
+    }
+
+    // MARK: - status
+
+    /// The camera's current state, after waiting up to `timeout` seconds for its first status push.
+    public func status(timeout: TimeInterval = 4) async -> CameraSnapshot {
+        await awaitStatus(timeout)
+        return snapshot
+    }
+
+    public var snapshot: CameraSnapshot {
+        CameraSnapshot(model: model?.name ?? "DJI camera", host: host, status: status)
+    }
+
+    private func awaitStatus(_ seconds: TimeInterval) async {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if status.recordingReported, status.shootingMode >= 0 { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    // MARK: - recording
+
+    /// Starts a recording and waits for the camera to report it. Refuses to touch a camera that
+    /// is already recording or in a photo mode unless `force` is set.
+    public func startRecording(force: Bool = false) async throws {
+        await awaitStatus(4)
+        if !force {
+            guard status.recordingReported else {
+                throw PocketError.notReady("camera state unknown; pass force to record blind")
+            }
+            guard !status.isRecording else {
+                throw PocketError.notReady("camera is already recording; not touching it")
+            }
+            guard !status.isPhoto else {
+                throw PocketError.notReady("camera is in a photo mode; switch to Video on the camera")
+            }
+        }
+        _ = try? await link.request(Commands.recordStart(seq: 0), timeout: ackTimeout, label: "record start ack")
+        guard await wait(confirmTimeout, until: { $0.isRecording }) else {
+            throw PocketError.notConfirmed("camera did not report recording after start")
+        }
+    }
+
+    /// Stops the recording and waits for the camera to report it stopped. Safe on an idle camera.
+    public func stopRecording() async throws {
+        _ = try? await link.request(Commands.recordStop(seq: 0), timeout: ackTimeout, label: "record stop ack")
+        guard await wait(confirmTimeout, until: { !$0.isRecording }) else {
+            throw PocketError.notConfirmed("camera still reports recording after stop")
+        }
+    }
+
+    /// Records for `seconds` and returns the video clips that appeared. The stop is always sent
+    /// once a start was attempted on an idle camera.
+    @discardableResult
+    public func record(seconds: TimeInterval, force: Bool = false) async throws -> [Clip] {
+        let before = try? await clips()
+        do {
+            try await startRecording(force: force)
+        } catch PocketError.notConfirmed(let why) {
+            try? await stopRecording()
+            throw PocketError.notConfirmed(why)
+        }
+        try? await Task.sleep(for: .seconds(seconds))
+        try await stopRecording()
+        try? await Task.sleep(for: .seconds(2))
+        guard let before, let after = try? await clips() else { return [] }
+        let old = Set(before.map(\.key))
+        return after.filter { $0.isVideo && !old.contains($0.key) }
+    }
+
+    private func wait(_ seconds: TimeInterval, until done: (CameraStatus) -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if done(status) { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return done(status)
+    }
+
+    // MARK: - clips
+
+    /// The newest page of clips from each storage.
+    public func clips() async throws -> [Clip] {
+        try await MediaList.newest(link).map(Clip.init)
+    }
+
+    public func close() { link.close() }
+
+    // MARK: - Wi-Fi helpers
+
+    /// Puts the camera back on its own access point (upstream's `restoreAccessPoint`, 07/48 00)
+    /// and drops the cached address.
+    public static func restoreWiFi(_ options: ConnectOptions = ConnectOptions()) async throws {
+        let ble = BluetoothSession(nameFilter: options.nameFilter, log: options.log)
+        defer { ble.close() }
+        try await ble.connectAndPair(scanSeconds: options.scanSeconds)
+        let reply = try await ble.exchange(MulticamCommands.stationMode(false, seq: ble.seq()), timeout: 12)
+        guard reply.payload == [0] || reply.payload == [0, 0] else {
+            throw PocketError.notConfirmed("camera refused to leave station mode (\(Duml.hex(reply.payload, limit: 8)))")
+        }
+        StationCache.clear(at: options.cacheURL)
+    }
+
+    /// Drops the cached camera address; the next connect finds the camera again.
+    public static func forgetWiFi(cacheURL: URL = StationCache.defaultURL) {
+        StationCache.clear(at: cacheURL)
+    }
+}

@@ -1,0 +1,141 @@
+import Foundation
+import PocketKit
+
+let usage = """
+usage: pocket <command> [options]
+
+commands:
+  status [--json]                  battery, mode, recording state and storage
+  record [--seconds N] [--force]   record N seconds (default 3), then list the new clips
+  start  [--force]                 start recording
+  stop                             stop recording
+  clips  [--json]                  newest clips on the camera
+  scan   [--seconds N] [--json]    find cameras over Bluetooth
+  wifi-restore                     put the camera back on its own access point
+  wifi-forget                      drop the cached camera address
+
+options:
+  --name TEXT    match the camera's Bluetooth name (default "pocket")
+  --no-cache     skip the cached address and find the camera again
+  --json         machine-readable output (status, clips, record, scan)
+  --verbose      progress on stderr
+
+The first connect pairs over Bluetooth and, if the camera is not on the home network yet, joins
+it with the Keychain item "pocket-home-wifi" (account = Wi-Fi name, secret = password).
+"""
+
+struct Arguments {
+    var command: String
+    var json = false
+    var force = false
+    var verbose = false
+    var noCache = false
+    var seconds: Double?
+    var name: String?
+
+    init?(_ raw: [String]) {
+        guard let first = raw.first else { return nil }
+        command = first
+        var rest = raw.dropFirst()[...]
+        while let arg = rest.popFirst() {
+            switch arg {
+            case "--json": json = true
+            case "--force": force = true
+            case "--verbose": verbose = true
+            case "--no-cache": noCache = true
+            case "--seconds":
+                guard let v = rest.popFirst(), let n = Double(v), n > 0, n <= 3600 else { return nil }
+                seconds = n
+            case "--name":
+                guard let v = rest.popFirst(), !v.isEmpty else { return nil }
+                name = v
+            default: return nil
+            }
+        }
+    }
+}
+
+func fail(_ message: String) {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+}
+
+func printJSON<T: Encodable>(_ value: T) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    print(String(decoding: try encoder.encode(value), as: UTF8.self))
+}
+
+@MainActor
+func run(_ args: Arguments) async throws {
+    var options = Pocket.ConnectOptions()
+    if let name = args.name { options.nameFilter = name }
+    if args.noCache { options.useCache = false }
+    if args.verbose { options.log = { fail($0) } }
+
+    switch args.command {
+    case "scan":
+        let found = try await Pocket.discover(seconds: args.seconds ?? 6, nameFilter: args.name)
+        if args.json { return try printJSON(found) }
+        if found.isEmpty { throw PocketError.notFound }
+        for c in found { print("\(c.name)\trssi=\(c.rssi) dBm\tmodel=\(c.model)") }
+    case "wifi-forget":
+        Pocket.forgetWiFi()
+        print("cached camera address cleared")
+    case "wifi-restore":
+        try await Pocket.restoreWiFi(options)
+        print("camera Wi-Fi back to its own access point")
+    case "status", "record", "start", "stop", "clips":
+        let camera = try await Pocket.connect(options)
+        defer { camera.close() }
+        try await runConnected(args, camera)
+    default:
+        throw UsageError()
+    }
+}
+
+@MainActor
+func runConnected(_ args: Arguments, _ camera: Pocket) async throws {
+    switch args.command {
+    case "status":
+        let snapshot = await camera.status()
+        if args.json { try printJSON(snapshot) } else { snapshot.textLines.forEach { print($0) } }
+    case "clips":
+        let clips = try await camera.clips()
+        if args.json { try printJSON(clips) } else { clips.forEach { print($0.textLine) } }
+    case "start":
+        try await camera.startRecording(force: args.force)
+        print("recording")
+    case "stop":
+        try await camera.stopRecording()
+        print("stopped")
+    case "record":
+        let clips = try await camera.record(seconds: args.seconds ?? 3, force: args.force)
+        if args.json { try printJSON(clips) } else {
+            print("new clips: \(clips.count)")
+            clips.forEach { print("  " + $0.textLine) }
+        }
+    default:
+        throw UsageError()
+    }
+}
+
+struct UsageError: Error {}
+
+let raw = Array(CommandLine.arguments.dropFirst())
+if raw.isEmpty || ["help", "--help", "-h"].contains(raw[0]) {
+    print(usage)
+    exit(0)
+}
+guard let parsed = Arguments(raw) else {
+    fail(usage)
+    exit(2)
+}
+do {
+    try await run(parsed)
+} catch is UsageError {
+    fail(usage)
+    exit(2)
+} catch {
+    fail("error: \(Sanitize.text("\(error)", limit: 400))")
+    exit(1)
+}
