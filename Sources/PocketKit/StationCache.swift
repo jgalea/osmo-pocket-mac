@@ -9,9 +9,12 @@ public struct StationCache: Codable, Equatable, Sendable {
     public var identityHash: String
     /// The advertised model id, so a cached connect can resolve the model without a BLE scan.
     public var modelId: Int?
+    /// `CBPeripheral.identifier` of the camera the user confirmed; Wi-Fi credentials go only to it.
+    public var peripheralId: String?
 
-    public init(host: String, identity: [UInt8], modelId: Int? = nil) {
+    public init(host: String, identity: [UInt8], modelId: Int? = nil, peripheralId: String? = nil) {
         self.host = host
+        self.peripheralId = peripheralId
         self.identityHash = Self.hash(identity)
         self.modelId = modelId
     }
@@ -33,9 +36,19 @@ public struct StationCache: Codable, Equatable, Sendable {
     }
 
     public func save(to url: URL = defaultURL) throws {
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+        let dir = url.deletingLastPathComponent()
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        let temp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        guard fm.createFile(atPath: temp.path, contents: try JSONEncoder().encode(self),
+                            attributes: [.posixPermissions: 0o600])
+        else { throw CocoaError(.fileWriteUnknown) }
+        guard rename(temp.path, url.path) == 0 else {
+            try? fm.removeItem(at: temp)
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 
     public static func clear(at url: URL = defaultURL) {

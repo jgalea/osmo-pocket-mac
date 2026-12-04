@@ -8,6 +8,7 @@ struct Sighting {
     let rssi: Int
     let modelId: Int?
     let model: CameraModel
+    let isDji: Bool
 }
 
 /// macOS CoreBluetooth central for the DJI DUML pipe: service fff0, notify fff4, write fff5.
@@ -74,10 +75,11 @@ final class BleLink: NSObject {
 
     /// Scan for `seconds`, calling `found` for each DJI-looking advert (duplicates on so a
     /// later named packet still classifies).
-    func scan(seconds: TimeInterval, found: @escaping (Sighting) -> Void) async {
+    func scan(seconds: TimeInterval, until: (() -> Bool)? = nil, found: @escaping (Sighting) -> Void) async {
         onSighting = found
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
-        try? await Task.sleep(for: .seconds(seconds))
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline, !(until?() ?? false) { try? await Task.sleep(for: .milliseconds(100)) }
         central.stopScan()
         onSighting = nil
     }
@@ -172,7 +174,7 @@ extension BleLink: @preconcurrency CBCentralManagerDelegate {
         let model = CameraModel.resolve(modelId: modelId, name: name,
                                         brand: CameraBrand.of(address: nil, name: name, djiCid: isDji))
         onSighting(Sighting(peripheral: p, name: name ?? "DJI camera", rssi: rssi.intValue,
-                            modelId: modelId, model: model))
+                            modelId: modelId, model: model, isDji: isDji))
     }
 
     func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {

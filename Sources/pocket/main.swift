@@ -12,13 +12,18 @@ commands:
   clips  [--json]                  newest clips on the camera
   scan   [--seconds N] [--json]    find cameras over Bluetooth
   wifi-restore                     put the camera back on its own access point
-  wifi-forget                      drop the cached camera address
+  forget                           drop the cached camera address and the pinned camera
+  wifi-forget                      same as forget
 
 options:
   --name TEXT    match the camera's Bluetooth name (default "pocket")
+  --yes          confirm pinning the camera on first pairing (for scripts)
   --no-cache     skip the cached address and find the camera again
   --json         machine-readable output (status, clips, record, scan)
   --verbose      progress on stderr
+
+The first connect asks you to confirm the camera (name and model) and pins it; Wi-Fi details only
+ever go to the pinned camera. Without a terminal, pass --yes.
 
 The first connect pairs over Bluetooth and, if the camera is not on the home network yet, joins
 it with the Keychain item "pocket-home-wifi" (account = Wi-Fi name, secret = password).
@@ -30,6 +35,7 @@ struct Arguments {
     var force = false
     var verbose = false
     var noCache = false
+    var yes = false
     var seconds: Double?
     var name: String?
 
@@ -43,6 +49,7 @@ struct Arguments {
             case "--force": force = true
             case "--verbose": verbose = true
             case "--no-cache": noCache = true
+            case "--yes": yes = true
             case "--seconds":
                 guard let v = rest.popFirst(), let n = Double(v), n > 0, n <= 3600 else { return nil }
                 seconds = n
@@ -71,16 +78,27 @@ func run(_ args: Arguments) async throws {
     if let name = args.name { options.nameFilter = name }
     if args.noCache { options.useCache = false }
     if args.verbose { options.log = { fail($0) } }
+    if args.yes {
+        options.confirmPin = { _, _ in true }
+    } else if isatty(STDIN_FILENO) != 0 {
+        options.confirmPin = { name, model in
+            FileHandle.standardError.write(Data(
+                "Pin camera \"\(name)\" (\(model)) and send your home Wi-Fi details only to it? [y/N] ".utf8))
+            return ["y", "yes"].contains(readLine()?.lowercased() ?? "")
+        }
+    }
 
     switch args.command {
     case "scan":
         let found = try await Pocket.discover(seconds: args.seconds ?? 6, nameFilter: args.name)
         if args.json { return try printJSON(found) }
         if found.isEmpty { throw PocketError.notFound }
-        for c in found { print("\(c.name)\trssi=\(c.rssi) dBm\tmodel=\(c.model)") }
-    case "wifi-forget":
+        for c in found {
+            print("\(c.name)\trssi=\(c.rssi) dBm\tmodel=\(c.model)\(c.verified ? "" : "\tunverified")")
+        }
+    case "forget", "wifi-forget":
         Pocket.forgetWiFi()
-        print("cached camera address cleared")
+        print("cached camera address and pinned camera cleared")
     case "wifi-restore":
         try await Pocket.restoreWiFi(options)
         print("camera Wi-Fi back to its own access point")

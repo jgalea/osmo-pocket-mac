@@ -6,14 +6,20 @@ import OpenCineDJI
 final class BluetoothSession {
     let link = BleLink()
     let nameFilter: String
+    let pinnedId: UUID?
+    let confirmPin: Pocket.ConfirmPin?
     let log: Pocket.Log
+    private(set) var pairedId: UUID?
     var model: CameraModel?
     var modelId: Int?
     private var heartbeat: Timer?
     private var nextSeq: UInt16 = 0x1100
 
-    init(nameFilter: String, log: @escaping Pocket.Log) {
+    init(nameFilter: String, pinnedId: UUID? = nil, confirmPin: Pocket.ConfirmPin? = nil,
+         log: @escaping Pocket.Log) {
         self.nameFilter = nameFilter
+        self.pinnedId = pinnedId
+        self.confirmPin = confirmPin
         self.log = log
     }
 
@@ -22,24 +28,49 @@ final class BluetoothSession {
         return nextSeq
     }
 
+    static func merge(into best: inout [UUID: Sighting], _ s: Sighting) {
+        let id = s.peripheral.identifier
+        guard let prev = best[id] else { best[id] = s; return }
+        best[id] = Sighting(
+            peripheral: s.peripheral, name: s.name != "DJI camera" ? s.name : prev.name, rssi: s.rssi,
+            modelId: s.modelId ?? prev.modelId, model: s.modelId != nil ? s.model : prev.model,
+            isDji: prev.isDji || s.isDji)
+    }
+
     static func scan(link: BleLink, seconds: TimeInterval, nameFilter: String?) async throws -> [Sighting] {
         try await link.waitPoweredOn()
         var best: [UUID: Sighting] = [:]
-        await link.scan(seconds: seconds) { s in
-            if let nameFilter, !s.name.lowercased().contains(nameFilter.lowercased()) { return }
-            let prev = best[s.peripheral.identifier]
-            if prev == nil || s.name != "DJI camera" { best[s.peripheral.identifier] = s }
-        }
-        return best.values.sorted { $0.rssi > $1.rssi }
+        await link.scan(seconds: seconds) { merge(into: &best, $0) }
+        return best.values
+            .filter { s in nameFilter.map { s.name.lowercased().contains($0.lowercased()) } ?? true }
+            .sorted { $0.rssi > $1.rssi }
     }
 
+    /// The one camera this session may talk to. Only adverts carrying DJI's company id count; a
+    /// pinned camera is taken as soon as it is seen, otherwise the whole scan window is used so a
+    /// second camera is noticed before anything is pinned.
     func find(seconds: TimeInterval) async throws -> Sighting {
         try await link.waitPoweredOn()
-        var hit: Sighting?
-        await link.scan(seconds: seconds) { [nameFilter] s in
-            if hit == nil, s.name.lowercased().contains(nameFilter.lowercased()) { hit = s }
+        var seen: [UUID: Sighting] = [:]
+        let pinned = pinnedId
+        await link.scan(seconds: seconds, until: { pinned.map { seen[$0]?.isDji == true } ?? false }) {
+            Self.merge(into: &seen, $0)
         }
-        guard let hit else { throw PocketError.notFound }
+        let unverified = seen.values.filter { !$0.isDji }.count
+        if unverified > 0 { log("ignored \(unverified) device(s) that match by name but do not carry DJI's company id") }
+        let candidates = seen.values.map { Candidate(id: $0.peripheral.identifier, name: $0.name, verified: $0.isDji) }
+        let choice = try CameraPin.choose(candidates, pinned: pinnedId, nameFilter: nameFilter)
+        guard let hit = seen[choice.id] else { throw PocketError.notFound }
+        if choice.needsPin {
+            let name = Sanitize.text(hit.name), model = Sanitize.text(hit.model.name)
+            guard let confirmPin else {
+                throw PocketError.pinNotConfirmed(
+                    "first pairing needs you to confirm \(name) (\(model)): run from a terminal to answer the prompt, or pass --yes")
+            }
+            guard confirmPin(name, model) else {
+                throw PocketError.pinNotConfirmed("camera \(name) not confirmed; nothing was sent to it")
+            }
+        }
         return hit
     }
 
@@ -47,6 +78,7 @@ final class BluetoothSession {
         let s = try await find(seconds: scanSeconds)
         model = s.model
         modelId = s.modelId
+        pairedId = s.peripheral.identifier
         log("found \(Sanitize.text(s.name)) rssi=\(s.rssi) model=\(Sanitize.text(s.model.name))")
         link.onFrame = { [weak self] f in self?.handle(f) }
         for attempt in 1...4 {

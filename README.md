@@ -1,12 +1,9 @@
 <div align="center">
 
-<!-- TODO: badge URLs point at the repo that does not exist yet; verify each resolves before publishing -->
-
 # osmo-pocket-mac
 
-[![Docs](https://img.shields.io/badge/DOCS-TODO-F5A623?style=for-the-badge)](https://github.com/jgalea/osmo-pocket-mac#readme)
 [![License](https://img.shields.io/badge/LICENSE-Apache--2.0-5C9E31?style=for-the-badge)](LICENSE)
-[![Built by](https://img.shields.io/badge/BUILT%20BY-TODO-8A2BE2?style=for-the-badge)](https://github.com/jgalea/osmo-pocket-mac)
+[![Built by](https://img.shields.io/badge/BUILT%20BY-JEAN%20GALEA-8A2BE2?style=for-the-badge)](https://jeangalea.com)
 
 **Control a DJI Osmo Pocket from your Mac: status, recording and clip list, from Swift or the command line.**
 
@@ -29,7 +26,7 @@ Store your Wi-Fi details once. The password prompt keeps it out of shell history
 security add-generic-password -s pocket-home-wifi -a '<your Wi-Fi name>' -w
 ```
 
-Close DJI Mimo on any phone connected to the camera, switch the camera on, and run `pocket status`. The first run pairs over Bluetooth (accept the prompt on the camera if it shows one), joins the camera to your network and caches its address. Later runs skip Bluetooth and finish in under a second when the camera is idle.
+Close DJI Mimo on any phone connected to the camera, switch the camera on, and run `pocket status`. The first run pairs over Bluetooth (accept the prompt on the camera if it shows one), joins the camera to your network and caches its address. Only cameras advertising DJI's Bluetooth company ID are used. The first pairing asks you to confirm the camera's name and model (pass `--yes` when there's no terminal) and pins it; your Wi-Fi details are only ever sent to the pinned camera, and if several cameras are in range, `--name` picks one. Later runs skip Bluetooth and finish in under a second when the camera is idle.
 
 ## Commands
 
@@ -41,10 +38,11 @@ pocket stop
 pocket clips [--json]
 pocket scan [--seconds N] [--json]
 pocket wifi-restore
+pocket forget
 pocket wifi-forget
 ```
 
-`--name TEXT` picks a camera by Bluetooth name, `--no-cache` forces a fresh lookup, `--verbose` prints progress to stderr.
+`--name TEXT` picks a camera by Bluetooth name, `--no-cache` forces a fresh lookup, `--yes` confirms pinning a camera, `forget` (or `wifi-forget`) clears the cached address and the pinned camera, `--verbose` prints progress to stderr.
 
 ```
 $ pocket status --json

@@ -5,12 +5,16 @@ import OpenCineDJI
 @MainActor
 public final class Pocket {
     public typealias Log = @MainActor (String) -> Void
+    /// Asked with the camera's name and model before an unpinned camera is paired and pinned.
+    public typealias ConfirmPin = @MainActor (_ name: String, _ model: String) -> Bool
 
     public struct ConnectOptions: Sendable {
         public var nameFilter = "pocket"
         public var scanSeconds: TimeInterval = 8
         public var useCache = true
         public var cacheURL = StationCache.defaultURL
+        /// Nil refuses to pin a new camera.
+        public var confirmPin: ConfirmPin?
         public var log: Log = { _ in }
 
         public init() {}
@@ -43,7 +47,7 @@ public final class Pocket {
         try await BluetoothSession.scan(link: BleLink(), seconds: seconds, nameFilter: nameFilter).map {
             DiscoveredCamera(
                 name: Sanitize.text($0.name), rssi: $0.rssi, model: Sanitize.text($0.model.name),
-                modelId: $0.modelId, id: $0.peripheral.identifier.uuidString)
+                modelId: $0.modelId, id: $0.peripheral.identifier.uuidString, verified: $0.isDji)
         }
     }
 
@@ -56,13 +60,20 @@ public final class Pocket {
             if let pocket = await openCached(cache, log: options.log) { return pocket }
             options.log("last address did not verify; finding the camera again")
         }
-        let ble = BluetoothSession(nameFilter: options.nameFilter, log: options.log)
+        let ble = BluetoothSession(
+            nameFilter: options.nameFilter, pinnedId: pinnedId(options), confirmPin: options.confirmPin,
+            log: options.log)
         defer { ble.close() }
         let found = try await StationLinker(ble: ble, options: options).open()
-        try? StationCache(host: found.host, identity: found.identity, modelId: ble.modelId)
+        try? StationCache(host: found.host, identity: found.identity, modelId: ble.modelId,
+                          peripheralId: ble.pairedId?.uuidString)
             .save(to: options.cacheURL)
         options.log("datalink up, identity verified")
         return Pocket(link: found.link, host: found.host, model: ble.model)
+    }
+
+    static func pinnedId(_ options: ConnectOptions) -> UUID? {
+        StationCache.load(from: options.cacheURL)?.peripheralId.flatMap(UUID.init(uuidString:))
     }
 
     static func openCached(
@@ -191,7 +202,9 @@ public final class Pocket {
     /// Puts the camera back on its own access point (upstream's `restoreAccessPoint`, 07/48 00)
     /// and drops the cached address.
     public static func restoreWiFi(_ options: ConnectOptions = ConnectOptions()) async throws {
-        let ble = BluetoothSession(nameFilter: options.nameFilter, log: options.log)
+        let ble = BluetoothSession(
+            nameFilter: options.nameFilter, pinnedId: pinnedId(options), confirmPin: options.confirmPin,
+            log: options.log)
         defer { ble.close() }
         try await ble.connectAndPair(scanSeconds: options.scanSeconds)
         let reply = try await ble.exchange(MulticamCommands.stationMode(false, seq: ble.seq()), timeout: 12)
@@ -201,7 +214,7 @@ public final class Pocket {
         StationCache.clear(at: options.cacheURL)
     }
 
-    /// Drops the cached camera address; the next connect finds the camera again.
+    /// Drops the cached camera address and the pinned camera; the next connect pairs and pins again.
     public static func forgetWiFi(cacheURL: URL = StationCache.defaultURL) {
         StationCache.clear(at: cacheURL)
     }

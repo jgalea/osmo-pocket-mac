@@ -12,6 +12,10 @@ public enum PocketError: Error, CustomStringConvertible, Sendable {
     case notOnNetwork
     case notReady(String)
     case notConfirmed(String)
+    case ambiguousCamera([String])
+    case pinnedCameraAbsent
+    case pinNotConfirmed(String)
+    case mediaListTooLarge
 
     public var description: String {
         switch self {
@@ -26,6 +30,12 @@ public enum PocketError: Error, CustomStringConvertible, Sendable {
         case .notOnNetwork: "the camera joined the home network but no verified datalink appeared within 60 s"
         case .notReady(let s): s
         case .notConfirmed(let s): s
+        case .ambiguousCamera(let names):
+            "several DJI cameras in range (\(names.map { Sanitize.text($0) }.joined(separator: ", "))); pick one with --name"
+        case .pinnedCameraAbsent:
+            "the pinned camera is not in range; switch it on, or run `pocket forget` to pair a different one"
+        case .pinNotConfirmed(let s): s
+        case .mediaListTooLarge: "the camera's media list exceeded the size limit"
         }
     }
 }
@@ -36,6 +46,7 @@ public struct DiscoveredCamera: Codable, Equatable, Sendable {
     public let model: String
     public let modelId: Int?
     public let id: String
+    public let verified: Bool
 }
 
 public struct CameraSnapshot: Codable, Equatable, Sendable {
