@@ -86,7 +86,10 @@ func run(_ args: Arguments) async throws {
     var options = Pocket.ConnectOptions()
     if let name = args.name { options.nameFilter = name }
     if args.noCache { options.useCache = false }
-    if args.verbose { options.log = { fail($0) } }
+    if args.verbose {
+        let start = Date()
+        options.log = { fail(String(format: "%6.1fs ", Date().timeIntervalSince(start)) + $0) }
+    }
     if args.yes {
         options.confirmPin = { _, _ in true }
     } else if isatty(STDIN_FILENO) != 0 {

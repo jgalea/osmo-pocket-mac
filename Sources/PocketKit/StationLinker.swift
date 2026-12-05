@@ -18,10 +18,13 @@ struct StationLinker {
     func open() async throws -> Result {
         let log = options.log
         try await ble.connectAndPair(scanSeconds: options.scanSeconds)
-        let identity = try await ble.exchange(Commands.getWifiSsid(id: ble.seq()), timeout: 12).payload
-        guard identity.count > 2, identity[0] == 0 else {
-            throw PocketError.disconnected(
-                "camera refused its identity read (status \(identity.first.map { String(format: "%02x", $0) } ?? "none"))")
+        let read = try await IdentityRead.run(
+            afterApproval: ble.approvedNow,
+            exchange: { try await ble.exchange($0, timeout: $1) }, next: { ble.seq() }, log: log)
+        let identity: [UInt8]
+        switch read {
+        case .identity(let bytes): identity = bytes
+        case .refused(let code): throw PocketError.identityRefused(code)
         }
         log("identity read over BLE (\(identity.count) bytes)")
         let role = try await ble.exchange(MulticamCommands.wifiWorkMode(seq: ble.seq()), timeout: 12).payload

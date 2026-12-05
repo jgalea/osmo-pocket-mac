@@ -10,6 +10,8 @@ final class BluetoothSession {
     let confirmPin: Pocket.ConfirmPin?
     let log: Pocket.Log
     private(set) var pairedId: UUID?
+    private(set) var approvedNow = false
+    private var requestsSeen: Set<UInt16> = []
     var model: CameraModel?
     var modelId: Int?
     private var heartbeat: Timer?
@@ -87,6 +89,7 @@ final class BluetoothSession {
             await link.disconnectAndWait()
             try await Task.sleep(for: .seconds(3))
         }
+        link.send(Commands.sessionKeepalive())
         heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.link.send(Commands.sessionKeepalive()) }
         }
@@ -101,32 +104,45 @@ final class BluetoothSession {
         let reply = try await link.request(pin, timeout: 10, label: "SetPairingPIN reply") {
             $0.cmdSet == 0x07 && ($0.cmdId == 0x45 || $0.cmdId == 0x46)
         }
-        let code = reply.payload.count >= 2 ? reply.payload[1] : 0xFF
-        switch (reply.cmdId, code) {
-        case (0x45, 1):
+        switch PairingReply(reply) {
+        case .trusted:
             log("pair: camera already trusts this app identity")
-        case (0x45, 2):
+        case .awaitingApproval:
             log("pair: accept the pairing prompt on the camera screen (waiting 90 s)")
-            _ = try await link.request(nil, timeout: 90, label: "on-camera approval") {
+            let answer = try await link.request(nil, timeout: 90, label: "on-camera approval") {
                 $0.cmdSet == 0x07 && $0.cmdId == 0x46
             }
+            if PairingReply.isUnansweredPrompt(answer) { throw PocketError.approvalNotGiven }
+            approvedNow = true
             log("pair: approved on camera")
-        case (0x45, 6):
+        case .deferred:
             log("pair: camera deferred pairing, attempt \(attempt)")
             return false
-        case (0x45, 3):
-            throw PocketError.pairingRejected
-        case (0x46, _):
+        case .refused(let code):
+            throw PocketError.pairingRejected(code)
+        case .approvalRequest:
+            if PairingReply.isUnansweredPrompt(reply) { throw PocketError.approvalNotGiven }
+            approvedNow = true
             log("pair: approval request arrived directly")
-        default:
+        case .unexpected:
             log("pair: unexpected reply \(Duml.hex(reply.payload, limit: 16))")
         }
         return true
     }
 
     private func handle(_ f: Duml.Frame) {
-        if f.cmdSet == 0x07, f.cmdId == 0x46, f.flags == Duml.flagRequest {
-            link.send(Commands.pairApprovalAck(seq: f.seq))
+        if PairingReply.isApprovalRequest(f) {
+            link.send(PairingReply.approvalAck(for: f))
+            log(String(format: "pair: approval acknowledged (07/46 flags %02x payload %@)",
+                       f.flags, Duml.hex(f.payload, limit: 8)))
+        } else if f.flags & 0x80 == 0, requestsSeen.insert(UInt16(f.cmdSet) << 8 | UInt16(f.cmdId)).inserted {
+            log(String(format: "ble: camera request %02x/%02x flags %02x (not answered)", f.cmdSet, f.cmdId, f.flags))
+        } else if f.cmdSet == 0x07 {
+            let secret = f.cmdId == 0x07 || f.cmdId == 0x0E
+            let body = secret ? "status \(f.payload.first.map { String(format: "%02x", $0) } ?? "-"), \(f.payload.count) bytes"
+                : Duml.hex(f.payload, limit: 8)
+            log(String(format: "ble: rx 07/%02x flags %02x from %02x to %02x seq %04x: %@",
+                       f.cmdId, f.flags, f.sender, f.receiver, f.seq, body))
         }
     }
 

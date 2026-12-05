@@ -26,7 +26,7 @@ Store your Wi-Fi details once. The password prompt keeps it out of shell history
 security add-generic-password -s pocket-home-wifi -a '<your Wi-Fi name>' -w
 ```
 
-Close DJI Mimo on any phone connected to the camera, switch the camera on, and run `pocket status`. The first run pairs over Bluetooth (accept the prompt on the camera if it shows one), joins the camera to your network and caches its address. Only cameras advertising DJI's Bluetooth company ID are used. The first pairing asks you to confirm the camera's name and model (pass `--yes` when there's no terminal) and pins it; your Wi-Fi details are only ever sent to the pinned camera, and if several cameras are in range, `--name` picks one. Later runs skip Bluetooth and finish in under a second when the camera is idle.
+Close DJI Mimo on any phone connected to the camera, switch the camera on, and run `pocket status`. The first run pairs over Bluetooth (when the camera shows a pairing prompt, tap accept straight away: an unanswered prompt closes on its own and the camera asks again next run), joins the camera to your network and caches its address. Only cameras advertising DJI's Bluetooth company ID are used. The first pairing asks you to confirm the camera's name and model (pass `--yes` when there's no terminal) and pins it; your Wi-Fi details are only ever sent to the pinned camera, and if several cameras are in range, `--name` picks one. Later runs skip Bluetooth and finish in under a second when the camera is idle.
 
 ## Commands
 

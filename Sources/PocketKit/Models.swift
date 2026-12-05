@@ -5,7 +5,9 @@ public enum PocketError: Error, CustomStringConvertible, Sendable {
     case bluetoothUnavailable(String)
     case notFound
     case noService
-    case pairingRejected
+    case pairingRejected(UInt8)
+    case identityRefused(UInt8)
+    case approvalNotGiven
     case pairingDeferred
     case disconnected(String)
     case timeout(String)
@@ -29,8 +31,12 @@ public enum PocketError: Error, CustomStringConvertible, Sendable {
         case .bluetoothUnavailable(let s): "Bluetooth unavailable: \(s)"
         case .notFound: "no DJI camera found"
         case .noService: "camera has no fff0/fff4/fff5 service"
-        case .pairingRejected:
-            "camera rejected pairing: close DJI Mimo on any phone connected to it, then retry and accept any pairing prompt on the camera screen"
+        case .pairingRejected(let code):
+            String(format: "camera refused this app's pairing (07/45 code %02x). Run Reset Connection on the camera, then retry and accept the prompt on its screen", code)
+        case .identityRefused(let code):
+            String(format: "camera refused its Wi-Fi identity read (07/07 status %02x): it does not trust this app yet. Run again and tap accept on the camera's pairing prompt", code)
+        case .approvalNotGiven:
+            "the camera's pairing prompt closed without approval (07/46 02). Run again with the camera screen on and tap accept as soon as the prompt appears"
         case .pairingDeferred: "camera kept deferring pairing; retry in a moment"
         case .disconnected(let s): "disconnected: \(s)"
         case .timeout(let s): "timed out waiting for \(s)"
