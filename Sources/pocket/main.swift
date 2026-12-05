@@ -10,6 +10,13 @@ commands:
   start  [--force]                 start recording
   stop                             stop recording
   clips  [--json]                  newest clips on the camera
+  photo  [--keep-mode] [--json]    take a still, switching to Photo and back if needed
+  mode   [NAME] [--json]           show the capture mode, or switch to NAME
+                                   (video, photo, slowmo, timelapse, hyperlapse, supernight)
+  toggle [--json]                  stop if recording, else start (a still in a photo mode)
+  recenter                         recenter the gimbal
+  gimbal [NAME] [--json]           show the gimbal mode, or switch to NAME
+                                   (follow, tilt-locked, fpv, direction-lock)
   delete NAME... [--yes]           delete clips by exact name, after a y/N confirmation
   scan   [--seconds N] [--json]    find cameras over Bluetooth
   wifi-restore                     put the camera back on its own access point
@@ -20,7 +27,8 @@ options:
   --name TEXT    match the camera's Bluetooth name (default "pocket")
   --yes          confirm pinning the camera on first pairing, and deletes (for scripts)
   --no-cache     skip the cached address and find the camera again
-  --json         machine-readable output (status, clips, record, scan, delete)
+  --json         machine-readable output (status, clips, record, scan, delete, photo, mode,
+                 toggle, gimbal)
   --verbose      progress on stderr
 
 The first connect asks you to confirm the camera (name and model) and pins it; Wi-Fi details only
@@ -37,6 +45,7 @@ struct Arguments {
     var verbose = false
     var noCache = false
     var yes = false
+    var keepMode = false
     var seconds: Double?
     var name: String?
     var clips: [String] = []
@@ -52,6 +61,7 @@ struct Arguments {
             case "--verbose": verbose = true
             case "--no-cache": noCache = true
             case "--yes": yes = true
+            case "--keep-mode": keepMode = true
             case "--seconds":
                 guard let v = rest.popFirst(), let n = Double(v), n > 0, n <= 3600 else { return nil }
                 seconds = n
@@ -59,8 +69,12 @@ struct Arguments {
                 guard let v = rest.popFirst(), !v.isEmpty else { return nil }
                 name = v
             default:
-                guard command == "delete", !arg.hasPrefix("-") else { return nil }
-                clips.append(arg)
+                guard !arg.hasPrefix("-") else { return nil }
+                switch command {
+                case "delete": clips.append(arg)
+                case "mode" where clips.isEmpty, "gimbal" where clips.isEmpty: clips.append(arg)
+                default: return nil
+                }
             }
         }
     }
@@ -109,8 +123,12 @@ func run(_ args: Arguments) async throws {
     case "wifi-restore":
         try await Pocket.restoreWiFi(options)
         print("camera Wi-Fi back to its own access point")
-    case "status", "record", "start", "stop", "clips", "delete":
+    case "status", "record", "start", "stop", "clips", "delete", "photo", "mode", "toggle", "recenter", "gimbal":
         if args.command == "delete", args.clips.isEmpty { throw UsageError() }
+        if let name = args.clips.first?.lowercased() {
+            if args.command == "mode", PocketMode(rawValue: name) == nil { throw UsageError() }
+            if args.command == "gimbal", PocketGimbalMode(rawValue: name) == nil { throw UsageError() }
+        }
         let camera = try await Pocket.connect(options)
         defer { camera.close() }
         try await runConnected(args, camera)
@@ -140,6 +158,42 @@ func runConnected(_ args: Arguments, _ camera: Pocket) async throws {
             print("new clips: \(clips.count)")
             clips.forEach { print("  " + $0.textLine) }
         }
+    case "photo":
+        let result = try await camera.takePhoto(keepMode: args.keepMode)
+        if args.json {
+            try printJSON(result)
+        } else {
+            if result.stills.isEmpty { print("photo taken (not yet in the listing)") }
+            result.stills.forEach { print($0.textLine) }
+            if let after = result.modeAfter { print("mode: \(after.label)") }
+        }
+        if !args.keepMode, result.modeAfter != result.modeBefore {
+            throw PocketError.notConfirmed("photo taken, but the camera did not return to its previous mode")
+        }
+    case "mode":
+        if let name = args.clips.first {
+            guard let target = PocketMode(rawValue: name.lowercased()) else { throw UsageError() }
+            try await camera.setMode(target)
+        }
+        let report = await camera.modeReport()
+        if args.json { return try printJSON(report) }
+        print("mode: \(report.label ?? "unknown")")
+        print("available: \(report.available.map(\.rawValue).joined(separator: " "))")
+    case "toggle":
+        let result = try await camera.toggle()
+        if args.json { return try printJSON(["state": result.rawValue]) }
+        print(result.rawValue)
+    case "recenter":
+        try await camera.recenter()
+        print("gimbal recentered")
+    case "gimbal":
+        if let name = args.clips.first {
+            guard let target = PocketGimbalMode(rawValue: name.lowercased()) else { throw UsageError() }
+            try await camera.setGimbalMode(target)
+        }
+        let mode = await camera.gimbalMode()
+        if args.json { return try printJSON(["gimbal": mode?.rawValue]) }
+        print("gimbal: \(mode?.label ?? "unknown")")
     case "delete":
         let targets = try await camera.clipsToDelete(args.clips)
         targets.forEach { fail("will delete: \($0.textLine)") }

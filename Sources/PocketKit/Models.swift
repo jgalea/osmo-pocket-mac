@@ -82,7 +82,7 @@ public struct CameraSnapshot: Codable, Equatable, Sendable {
         self.model = Sanitize.text(model)
         self.host = host
         batteryPercent = s.batteryPercent >= 0 ? s.batteryPercent : nil
-        charging = s.charging
+        charging = s.chargingReading == true
         mode = s.shootingMode >= 0 ? Sanitize.text(s.shootingModeLabel) : nil
         isRecording = s.recordingReported ? s.isRecording : nil
         recordElapsedSeconds = s.recordElapsedSec

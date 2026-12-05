@@ -21,13 +21,16 @@ public final class Pocket {
     }
 
     public let host: String
-    private let link: Datalink
-    private let model: CameraModel?
-    private var status = CameraStatus()
+    let link: Datalink
+    let model: CameraModel?
+    var status = CameraStatus()
     private var actionCounter: UInt32 = 1
     var ackTimeout: TimeInterval = 4
     var confirmTimeout: TimeInterval = 5
+    var modeTimeout: TimeInterval = 8
     var stopTimeout: TimeInterval = 12
+    var stillTimeout: TimeInterval = 8
+    var mediaStub: (@MainActor () async throws -> [MediaFile])?
 
     init(link: Datalink, host: String, model: CameraModel?) {
         self.link = link
@@ -113,9 +116,13 @@ public final class Pocket {
 
     // MARK: - status
 
-    /// The camera's current state, after waiting up to `timeout` seconds for its first status push.
+    /// The camera's current state, after waiting up to `timeout` seconds for its first status
+    /// and battery pushes. The battery push (`0x0D/0x02`) arrives about once a second.
     public func status(timeout: TimeInterval = 4) async -> CameraSnapshot {
+        let started = Date()
         await awaitStatus(timeout)
+        let left = timeout - Date().timeIntervalSince(started)
+        if left > 0 { _ = await wait(min(left, 1.5)) { $0.batteryPercent >= 0 } }
         return snapshot
     }
 
@@ -123,7 +130,7 @@ public final class Pocket {
         CameraSnapshot(model: model?.name ?? "DJI camera", host: host, status: status)
     }
 
-    private func awaitStatus(_ seconds: TimeInterval) async {
+    func awaitStatus(_ seconds: TimeInterval) async {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             if status.recordingReported, status.shootingMode >= 0 { return }
@@ -186,7 +193,7 @@ public final class Pocket {
         return after.filter { $0.isVideo && !old.contains($0.key) }
     }
 
-    private func wait(_ seconds: TimeInterval, until done: (CameraStatus) -> Bool) async -> Bool {
+    func wait(_ seconds: TimeInterval, until done: (CameraStatus) -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             if done(status) { return true }
