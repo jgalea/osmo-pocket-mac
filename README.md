@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/badge/LICENSE-Apache--2.0-5C9E31?style=for-the-badge)](LICENSE)
 [![Built by](https://img.shields.io/badge/BUILT%20BY-JEAN%20GALEA-8A2BE2?style=for-the-badge)](https://github.com/jgalea)
 
-**Control a DJI Osmo Pocket from your Mac: status, recording and clips, from Swift or the command line.**
+**Control a DJI Osmo Pocket from your Mac: status, recording, photos, modes, gimbal and clips, from Swift or the command line.**
 
 </div>
 
@@ -36,6 +36,11 @@ pocket record [--seconds N] [--force]
 pocket start [--force]
 pocket stop
 pocket clips [--json]
+pocket photo [--keep-mode] [--json]
+pocket mode [video|photo|slowmo|timelapse|hyperlapse|supernight] [--json]
+pocket toggle [--json]
+pocket recenter
+pocket gimbal [follow|tilt-locked|fpv|direction-lock] [--json]
 pocket delete <clip name>... [--yes] [--json]
 pocket scan [--seconds N] [--json]
 pocket wifi-restore
@@ -48,6 +53,7 @@ pocket wifi-forget
 ```
 $ pocket status --json
 {
+  "batteryPercent" : 79,
   "charging" : false,
   "host" : "camera.example",
   "isPhotoMode" : false,
@@ -59,6 +65,16 @@ $ pocket status --json
   "storageTotalMB" : 109917
 }
 ```
+
+`status` shows the battery level and whether the camera is charging.
+
+`photo` takes a still. From a video mode it switches to Photo, shoots, prints the new file and switches back; `--keep-mode` leaves the camera in Photo.
+
+`mode` prints the capture mode and the modes you can switch to, and `mode NAME` switches and waits for the camera to confirm.
+
+`toggle` starts recording on an idle camera and stops a recording one, which makes it a good fit for a single Stream Deck button. In Photo it takes a still.
+
+`recenter` points the gimbal straight ahead, as the recenter button in DJI Mimo does. `gimbal` prints the gimbal mode, and `gimbal NAME` switches to Follow, Tilt Locked, FPV or Direction Lock.
 
 `record` and `start` refuse a camera that is already recording or in a photo mode unless you pass `--force`. `wifi-restore` returns the camera to its own access point.
 
@@ -74,6 +90,11 @@ let status = await camera.status()
 try await camera.startRecording()
 try await camera.stopRecording()
 let clips = try await camera.clips()
+let photo = try await camera.takePhoto()
+try await camera.setMode(.video)
+let state = try await camera.toggle()
+try await camera.recenter()
+try await camera.setGimbalMode(.follow)
 let removed = try await camera.delete(["DJI_0001.MP4"])
 camera.close()
 ```
@@ -82,7 +103,8 @@ camera.close()
 
 ## Notes
 
-- Only status, clip listing, delete, record start/stop and the Wi-Fi role are used.
+- The commands used are status, clip listing, delete, record start/stop, the photo shutter, capture mode, gimbal recenter and gimbal mode, and the Wi-Fi role.
+- `mode` offers the capture modes in OpenCine's mode table; Live Photo shows when the camera is already in it.
 - `delete` only sends a clip's handle when the listing names that clip exactly once and its handle is unique, following OpenCine's delete rule.
 - Your Wi-Fi details are read from the Keychain into memory and sent to the camera over Bluetooth. They are never printed or written to disk.
 
