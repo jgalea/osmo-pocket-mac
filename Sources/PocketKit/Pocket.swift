@@ -27,6 +27,7 @@ public final class Pocket {
     private var actionCounter: UInt32 = 1
     var ackTimeout: TimeInterval = 4
     var confirmTimeout: TimeInterval = 5
+    var stopTimeout: TimeInterval = 12
 
     init(link: Datalink, host: String, model: CameraModel?) {
         self.link = link
@@ -154,11 +155,16 @@ public final class Pocket {
     }
 
     /// Stops the recording and waits for the camera to report it stopped. Safe on an idle camera.
+    /// A Pocket 4 acknowledges a stop in the first seconds of a recording and keeps recording,
+    /// so the stop is sent again each second until the camera reports it stopped.
     public func stopRecording() async throws {
-        _ = try? await link.request(Commands.recordStop(seq: 0), timeout: ackTimeout, label: "record stop ack")
-        guard await wait(confirmTimeout, until: { !$0.isRecording }) else {
-            throw PocketError.notConfirmed("camera still reports recording after stop")
-        }
+        await awaitStatus(4)
+        let deadline = Date().addingTimeInterval(stopTimeout)
+        repeat {
+            _ = try? await link.request(Commands.recordStop(seq: 0), timeout: ackTimeout, label: "record stop ack")
+            if await wait(min(1, confirmTimeout), until: { $0.recordingReported && !$0.isRecording }) { return }
+        } while Date() < deadline
+        throw PocketError.notConfirmed("camera still reports recording after stop")
     }
 
     /// Records for `seconds` and returns the video clips that appeared. The stop is always sent
