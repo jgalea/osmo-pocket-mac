@@ -23,8 +23,6 @@ public enum PocketError: Error, CustomStringConvertible, Sendable {
     case clipAmbiguous(String)
     case clipNotDeletable(String)
     case fileExists(String)
-    case downloadStatus(Int)
-    case downloadSize(expected: UInt64, got: UInt64)
 
     public var description: String {
         switch self {
@@ -54,8 +52,6 @@ public enum PocketError: Error, CustomStringConvertible, Sendable {
         case .clipAmbiguous(let s): "\"\(s)\" is on both storages; nothing was changed"
         case .clipNotDeletable(let s): "\"\(s)\" has no unique handle the camera vouched for; nothing was changed"
         case .fileExists(let s): "\(s) already exists"
-        case .downloadStatus(let code): "camera answered HTTP \(code)"
-        case .downloadSize(let expected, let got): "download size \(got) bytes does not match the listing's \(expected)"
         }
     }
 }
@@ -152,10 +148,4 @@ public struct DeleteResult: Codable, Equatable, Sendable {
     public let acknowledged: Bool
     /// Absent from a fresh listing afterwards; nil when that listing failed.
     public let gone: Bool?
-}
-
-public struct DownloadResult: Codable, Equatable, Sendable {
-    public let name: String
-    public let file: String
-    public let sizeBytes: UInt64
 }

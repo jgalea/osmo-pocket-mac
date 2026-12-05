@@ -20,8 +20,7 @@ public enum DatalinkError: Error, CustomStringConvertible {
 
 /// The DUML-over-UDP datalink to a camera on the LAN: TCP 7001 poke held open, UDP 9004
 /// handshake, then wrapped DUML commands with a 40 Hz window ACK. A macOS port of the
-/// minimum of OpenCine's iOS `DjiAppleDatalink` (no live video, no gimbal, no media
-/// download). Byte layout comes from OpenCineDJI's `DumlTransport`.
+/// minimum of OpenCine's iOS `DjiAppleDatalink` (no live video, no gimbal). Byte layout comes from OpenCineDJI's `DumlTransport`.
 @MainActor
 public final class Datalink {
     public let host: String

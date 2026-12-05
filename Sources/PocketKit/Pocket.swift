@@ -254,41 +254,6 @@ public final class Pocket {
         }
     }
 
-    // MARK: - download
-
-    /// Downloads the named clips over HTTP from the camera's media server (OpenCine's `/v2`
-    /// route and storage order) into `directory`. Each file lands atomically, only after its
-    /// size matches the listing.
-    public func download(
-        _ names: [String], to directory: URL,
-        progress: (@Sendable (_ name: String, _ received: UInt64, _ expected: UInt64) -> Void)? = nil
-    ) async throws -> [DownloadResult] {
-        await awaitStatus(2)
-        let targets = try ClipMatch.exact(names, in: try await MediaList.newest(link))
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var results: [DownloadResult] = []
-        for file in targets {
-            let name = Sanitize.text(file.filename)
-            let destination = directory.appendingPathComponent(name)
-            var perFile: MediaDownload.Progress?
-            if let progress { perFile = { progress(name, $0, $1) } }
-            try await MediaDownload.fetch(
-                mediaURLs(for: file), expected: file.sizeBytes, to: destination, progress: perFile)
-            results.append(DownloadResult(name: name, file: destination.path, sizeBytes: file.sizeBytes))
-        }
-        return results
-    }
-
-    func mediaURLs(for file: MediaFile) -> [URL] {
-        let policy = DJIMediaSourcePolicy(
-            model: model, inPlayback: status.inPlayback, internalTotalMB: status.storageTotalMb)
-        let first = DJIMediaHTTPSource().resolvedStorage(for: file, singleSDStorage: policy.singleSDStorage ?? false)
-        let route = MediaHTTP.Route(host: host, addressing: .storageQuery)
-        return [first, first == 0 ? 1 : 0].compactMap {
-            MediaHTTP.pathURL(storage: $0, path: MediaHTTP.deliveryPath(file), route: route)
-        }
-    }
-
     public func close() { link.close() }
 
     // MARK: - Wi-Fi helpers

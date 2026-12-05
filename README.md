@@ -36,7 +36,6 @@ pocket record [--seconds N] [--force]
 pocket start [--force]
 pocket stop
 pocket clips [--json]
-pocket download <clip name>... [--to DIR] [--json]
 pocket delete <clip name>... [--yes] [--json]
 pocket scan [--seconds N] [--json]
 pocket wifi-restore
@@ -63,8 +62,6 @@ $ pocket status --json
 
 `record` and `start` refuse a camera that is already recording or in a photo mode unless you pass `--force`. `wifi-restore` returns the camera to its own access point.
 
-`download` copies clips over Wi-Fi into `--to DIR` (the current directory by default), showing progress on stderr. Each file is written under a temporary name and moved into place once its size matches the camera's listing.
-
 `delete` takes exact clip names as `pocket clips` prints them, checks each against a fresh listing, asks for a y/N confirmation (or `--yes`), then lists the camera again and reports each clip as gone.
 
 ## Library
@@ -77,7 +74,6 @@ let status = await camera.status()
 try await camera.startRecording()
 try await camera.stopRecording()
 let clips = try await camera.clips()
-let saved = try await camera.download(["DJI_0001.MP4"], to: URL(fileURLWithPath: "clips"))
 let removed = try await camera.delete(["DJI_0001.MP4"])
 camera.close()
 ```
@@ -86,7 +82,7 @@ camera.close()
 
 ## Notes
 
-- Only status, clip listing, download and delete, record start/stop and the Wi-Fi role are used. Nothing formats, resets or updates the camera.
+- Only status, clip listing, delete, record start/stop and the Wi-Fi role are used.
 - `delete` only sends a clip's handle when the listing names that clip exactly once and its handle is unique, following OpenCine's delete rule.
 - Your Wi-Fi details are read from the Keychain into memory and sent to the camera over Bluetooth. They are never printed or written to disk.
 

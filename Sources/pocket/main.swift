@@ -10,7 +10,6 @@ commands:
   start  [--force]                 start recording
   stop                             stop recording
   clips  [--json]                  newest clips on the camera
-  download NAME... [--to DIR]      copy clips to DIR (default: current directory)
   delete NAME... [--yes]           delete clips by exact name, after a y/N confirmation
   scan   [--seconds N] [--json]    find cameras over Bluetooth
   wifi-restore                     put the camera back on its own access point
@@ -21,7 +20,7 @@ options:
   --name TEXT    match the camera's Bluetooth name (default "pocket")
   --yes          confirm pinning the camera on first pairing, and deletes (for scripts)
   --no-cache     skip the cached address and find the camera again
-  --json         machine-readable output (status, clips, record, scan, download, delete)
+  --json         machine-readable output (status, clips, record, scan, delete)
   --verbose      progress on stderr
 
 The first connect asks you to confirm the camera (name and model) and pins it; Wi-Fi details only
@@ -40,7 +39,6 @@ struct Arguments {
     var yes = false
     var seconds: Double?
     var name: String?
-    var to: String?
     var clips: [String] = []
 
     init?(_ raw: [String]) {
@@ -60,11 +58,8 @@ struct Arguments {
             case "--name":
                 guard let v = rest.popFirst(), !v.isEmpty else { return nil }
                 name = v
-            case "--to":
-                guard let v = rest.popFirst(), !v.isEmpty else { return nil }
-                to = v
             default:
-                guard ["delete", "download"].contains(command), !arg.hasPrefix("-") else { return nil }
+                guard command == "delete", !arg.hasPrefix("-") else { return nil }
                 clips.append(arg)
             }
         }
@@ -114,8 +109,8 @@ func run(_ args: Arguments) async throws {
     case "wifi-restore":
         try await Pocket.restoreWiFi(options)
         print("camera Wi-Fi back to its own access point")
-    case "status", "record", "start", "stop", "clips", "download", "delete":
-        if ["download", "delete"].contains(args.command), args.clips.isEmpty { throw UsageError() }
+    case "status", "record", "start", "stop", "clips", "delete":
+        if args.command == "delete", args.clips.isEmpty { throw UsageError() }
         let camera = try await Pocket.connect(options)
         defer { camera.close() }
         try await runConnected(args, camera)
@@ -144,17 +139,6 @@ func runConnected(_ args: Arguments, _ camera: Pocket) async throws {
         if args.json { try printJSON(clips) } else {
             print("new clips: \(clips.count)")
             clips.forEach { print("  " + $0.textLine) }
-        }
-    case "download":
-        let directory = URL(fileURLWithPath: args.to ?? ".", isDirectory: true)
-        let results = try await camera.download(args.clips, to: directory) { name, received, expected in
-            let percent = expected > 0 ? received * 100 / expected : 0
-            let end = received == expected ? "\n" : ""
-            FileHandle.standardError.write(Data(
-                "\r\(name)  \(percent)%  \(received / 1_048_576) / \(expected / 1_048_576) MB\(end)".utf8))
-        }
-        if args.json { try printJSON(results) } else {
-            results.forEach { print("\($0.file)\t\($0.sizeBytes) bytes") }
         }
     case "delete":
         let targets = try await camera.clipsToDelete(args.clips)
