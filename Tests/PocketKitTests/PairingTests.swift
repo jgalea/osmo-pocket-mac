@@ -57,7 +57,7 @@ import Testing
         func exchange(_ f: Duml.Frame, _ timeout: TimeInterval) throws -> Duml.Frame {
             let op = String(format: "%02x/%02x", f.cmdSet, f.cmdId)
             trace.append(op)
-            let answer = f.cmdSet == 0x53 ? wake : ssid.removeFirst()
+            let answer = f.cmdSet == 0x53 ? wake : (ssid.isEmpty ? nil : ssid.removeFirst())
             guard let answer else { throw PocketError.timeout(op) }
             return Duml.Frame(sender: 7, receiver: 2, seq: f.seq, flags: 0xC0,
                               cmdSet: f.cmdSet, cmdId: f.cmdId, payload: answer)
@@ -94,9 +94,9 @@ import Testing
     }
 
     @Test func secondMissingReplyGivesUp() async {
-        let cam = Script(ssid: [nil, nil])
+        let cam = Script(ssid: [nil, nil], wake: [1, 0, 0, 0])
         await #expect(throws: PocketError.self) { try await cam.run(afterApproval: false) }
-        #expect(cam.trace.filter { $0 == "07/07" }.count == 2)
+        #expect(cam.trace == ["07/07", "53/10", "sleep 0.6", "07/07"])
     }
 
     @Test func refusedStatusIsFinalWithoutRetry() async throws {
