@@ -255,7 +255,7 @@ public final class Pocket {
         return value
     }
 
-    private func enterPlayback() async {
+    func enterPlayback() async {
         for _ in 1...3 {
             let reply = try? await link.request(Commands.enterPlayback(seq: 0), timeout: 0.9, label: "playback")
             if reply.map({ CameraReply.parse($0.payload).isSuccess }) == true || status.inPlayback { return }
@@ -263,7 +263,7 @@ public final class Pocket {
         }
     }
 
-    private func exitPlayback() async {
+    func exitPlayback() async {
         for _ in 1...MediaLiveResume.maxExitAttempts {
             _ = try? await link.request(Commands.exitPlayback(seq: 0), timeout: 0.9, label: "leave playback")
             if await wait(1, until: { !$0.inPlayback }) { return }

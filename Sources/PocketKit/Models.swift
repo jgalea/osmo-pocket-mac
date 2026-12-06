@@ -23,6 +23,14 @@ public enum PocketError: Error, CustomStringConvertible, Sendable {
     case clipAmbiguous(String)
     case clipNotDeletable(String)
     case fileExists(String)
+    case downloadStatus(Int)
+    case downloadSize(expected: UInt64, got: UInt64)
+    case accessPointRefused(String, UInt8)
+    case accessPointInvalid(String)
+    case wifiUnavailable(String)
+    case notOnHomeNetwork(String)
+    case accessPointJoin(String)
+    case noCameraAddress
 
     public var description: String {
         switch self {
@@ -52,6 +60,15 @@ public enum PocketError: Error, CustomStringConvertible, Sendable {
         case .clipAmbiguous(let s): "\"\(s)\" is on both storages; nothing was changed"
         case .clipNotDeletable(let s): "\"\(s)\" has no unique handle the camera vouched for; nothing was changed"
         case .fileExists(let s): "\(s) already exists"
+        case .downloadStatus(let code): "camera answered HTTP \(code)"
+        case .downloadSize(let expected, let got): "download size \(got) bytes does not match the listing's \(expected)"
+        case .accessPointRefused(let what, let code):
+            String(format: "camera refused to share its Wi-Fi %@ (status %02x)", what, code)
+        case .accessPointInvalid(let s): "camera Wi-Fi details unusable: \(s)"
+        case .wifiUnavailable(let s): "this Mac's Wi-Fi is unavailable: \(s)"
+        case .notOnHomeNetwork(let s): s
+        case .accessPointJoin(let s): "could not join the camera's Wi-Fi: \(s)"
+        case .noCameraAddress: "joined the camera's Wi-Fi but got no 192.168.2.x address"
         }
     }
 }
@@ -148,4 +165,31 @@ public struct DeleteResult: Codable, Equatable, Sendable {
     public let acknowledged: Bool
     /// Absent from a fresh listing afterwards; nil when that listing failed.
     public let gone: Bool?
+}
+
+public enum DownloadSelection: Equatable, Sendable {
+    case names([String])
+    case today
+    case all
+}
+
+public struct DownloadResult: Codable, Equatable, Sendable {
+    public enum Status: String, Codable, Sendable { case downloaded, skipped, failed }
+
+    public let name: String
+    public let path: String
+    public let store: Clip.Store
+    public let file: String
+    public let sizeBytes: UInt64
+    public let status: Status
+    public let error: String?
+}
+
+public struct DownloadReport: Codable, Equatable, Sendable {
+    public let directory: String
+    public let files: [DownloadResult]
+    /// This Mac is back on the home Wi-Fi.
+    public let homeRestored: Bool
+
+    public var succeeded: Bool { homeRestored && !files.contains { $0.status == .failed } }
 }

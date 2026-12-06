@@ -17,6 +17,9 @@ commands:
   recenter                         recenter the gimbal
   gimbal [NAME] [--json]           show the gimbal mode, or switch to NAME
                                    (follow, tilt-locked, fpv, direction-lock)
+  download NAME...|--today|--all [--to DIR] [--json]
+                                   copy clips over the camera's own Wi-Fi to DIR (default: current
+                                   directory); this Mac is offline during the transfer
   delete NAME... [--yes]           delete clips by exact name, after a y/N confirmation
   scan   [--seconds N] [--json]    find cameras over Bluetooth
   wifi-restore                     put the camera back on its own access point
@@ -27,8 +30,8 @@ options:
   --name TEXT    match the camera's Bluetooth name (default "pocket")
   --yes          confirm pinning the camera on first pairing, and deletes (for scripts)
   --no-cache     skip the cached address and find the camera again
-  --json         machine-readable output (status, clips, record, scan, delete, photo, mode,
-                 toggle, gimbal)
+  --json         machine-readable output (status, clips, record, scan, download, delete, photo,
+                 mode, toggle, gimbal)
   --verbose      progress on stderr
 
 The first connect asks you to confirm the camera (name and model) and pins it; Wi-Fi details only
@@ -46,6 +49,9 @@ struct Arguments {
     var noCache = false
     var yes = false
     var keepMode = false
+    var today = false
+    var all = false
+    var to: String?
     var seconds: Double?
     var name: String?
     var clips: [String] = []
@@ -68,15 +74,25 @@ struct Arguments {
             case "--name":
                 guard let v = rest.popFirst(), !v.isEmpty else { return nil }
                 name = v
+            case "--today" where command == "download": today = true
+            case "--all" where command == "download": all = true
+            case "--to" where command == "download":
+                guard let v = rest.popFirst(), !v.isEmpty else { return nil }
+                to = v
             default:
                 guard !arg.hasPrefix("-") else { return nil }
                 switch command {
-                case "delete": clips.append(arg)
+                case "delete", "download": clips.append(arg)
                 case "mode" where clips.isEmpty, "gimbal" where clips.isEmpty: clips.append(arg)
                 default: return nil
                 }
             }
         }
+        if command == "download", [!clips.isEmpty, today, all].filter({ $0 }).count != 1 { return nil }
+    }
+
+    var selection: DownloadSelection {
+        today ? .today : all ? .all : .names(clips)
     }
 }
 
@@ -120,6 +136,8 @@ func run(_ args: Arguments) async throws {
     case "forget", "wifi-forget":
         Pocket.forgetWiFi()
         print("cached camera address and pinned camera cleared")
+    case "download":
+        try await download(args, options)
     case "wifi-restore":
         try await Pocket.restoreWiFi(options)
         print("camera Wi-Fi back to its own access point")
@@ -219,6 +237,64 @@ func runConnected(_ args: Arguments, _ camera: Pocket) async throws {
 }
 
 struct UsageError: Error {}
+
+final class ProgressLine: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: (String, UInt64)?
+
+    func show(_ name: String, _ received: UInt64, _ expected: UInt64) {
+        let percent = expected > 0 ? received * 100 / expected : 0
+        let changed = lock.withLock {
+            guard last.map({ $0 != (name, percent) }) ?? true else { return false }
+            last = (name, percent)
+            return true
+        }
+        guard changed else { return }
+        let end = received == expected ? "\n" : ""
+        FileHandle.standardError.write(Data(
+            "\r\(name)  \(percent)%  \(received / 1_048_576) / \(expected / 1_048_576) MB\(end)".utf8))
+    }
+}
+
+/// Runs the download as a task that SIGINT, SIGTERM and SIGHUP cancel, so the library's rejoin
+/// of the home Wi-Fi still runs before the process exits.
+@MainActor
+func download(_ args: Arguments, _ options: Pocket.ConnectOptions) async throws {
+    let directory = URL(fileURLWithPath: args.to ?? ".", isDirectory: true)
+    let line = ProgressLine()
+    let work = Task { @MainActor in
+        try await Pocket.download(
+            args.selection, to: directory, options: options, notice: { fail($0) },
+            progress: { line.show($0, $1, $2) })
+    }
+    let traps = [SIGINT, SIGTERM, SIGHUP].map { sig in
+        signal(sig, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+        source.setEventHandler {
+            if !work.isCancelled { fail("\nstopping; rejoining the home Wi-Fi first") }
+            work.cancel()
+        }
+        source.resume()
+        return source
+    }
+    defer { traps.forEach { $0.cancel() } }
+    let report: DownloadReport
+    do {
+        report = try await work.value
+    } catch is CancellationError {
+        fail("download stopped")
+        exit(130)
+    }
+    if args.json {
+        try printJSON(report)
+    } else {
+        if report.files.isEmpty { print("no clips matched") }
+        for f in report.files {
+            print("\(f.file)\t\(f.status.rawValue)\t\(f.sizeBytes) bytes" + (f.error.map { "\t\($0)" } ?? ""))
+        }
+    }
+    if !report.succeeded { exit(1) }
+}
 
 let raw = Array(CommandLine.arguments.dropFirst())
 if raw.isEmpty || ["help", "--help", "-h"].contains(raw[0]) {

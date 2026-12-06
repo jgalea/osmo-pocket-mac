@@ -34,6 +34,20 @@ public enum LanSweep {
         return found.first { $0.name == "en0" } ?? found.first
     }
 
+    /// Every IPv4 address on the interface named `interface`.
+    public static func ipv4Addresses(interface: String) -> [String] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return [] }
+        defer { freeifaddrs(head) }
+        return sequence(first: first, next: { $0.pointee.ifa_next }).compactMap { p in
+            let ifa = p.pointee
+            guard let addr = ifa.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET),
+                  String(cString: ifa.ifa_name) == interface
+            else { return nil }
+            return dotted(addr)
+        }
+    }
+
     private static func dotted(_ sa: UnsafeMutablePointer<sockaddr>) -> String {
         sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { sin in
             var a = sin.pointee.sin_addr
