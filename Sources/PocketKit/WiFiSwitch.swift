@@ -21,6 +21,7 @@ public enum WiFiJoinError: Error, CustomStringConvertible {
     case poweredOff
     case notVisible
     case namesHidden
+    case notSecured
     case failed(String)
 
     public var description: String {
@@ -30,6 +31,7 @@ public enum WiFiJoinError: Error, CustomStringConvertible {
         case .notVisible: "network not in range"
         case .namesHidden:
             "macOS hides Wi-Fi network names from this process; allow Location Services for the app running pocket (System Settings > Privacy & Security > Location Services)"
+        case .notSecured: "network found, but only without WPA2/WPA3 personal security; not joining it"
         case .failed(let s): s
         }
     }
@@ -63,7 +65,12 @@ public final class SystemWiFi: WiFiNetwork {
                         throw WiFiJoinError.noInterface
                     }
                     let found = try iface.scanForNetworks(withName: ssid)
-                    guard let best = found.max(by: { $0.rssiValue < $1.rssiValue }) else {
+                    let secured = found.filter {
+                        $0.supportsSecurity(.wpa2Personal) || $0.supportsSecurity(.wpa3Personal)
+                            || $0.supportsSecurity(.wpa3Transition)
+                    }
+                    guard let best = secured.max(by: { $0.rssiValue < $1.rssiValue }) else {
+                        if !found.isEmpty { throw WiFiJoinError.notSecured }
                         let all = (try? iface.scanForNetworks(withName: nil)) ?? []
                         throw !all.isEmpty && all.allSatisfy({ $0.ssid == nil })
                             ? WiFiJoinError.namesHidden : WiFiJoinError.notVisible
