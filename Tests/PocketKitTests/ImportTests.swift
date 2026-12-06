@@ -8,6 +8,22 @@ private func makeTemp() throws -> URL {
     return url
 }
 
+private func tree(_ url: URL) -> [String] {
+    let walker = FileManager.default.enumerator(atPath: url.path)
+    return (walker?.allObjects as? [String] ?? []).sorted()
+}
+
+private func expectOverlapRefusal(_ body: () throws -> Void) {
+    do {
+        try body()
+        Issue.record("expected the overlap refusal, but the call succeeded")
+    } catch PocketError.notReady(let message) {
+        #expect(message.contains("overlap"))
+    } catch {
+        Issue.record("expected the overlap refusal, got \(error)")
+    }
+}
+
 private struct Fixture {
     let root: URL
     let volumes: URL
@@ -138,9 +154,16 @@ private struct Fixture {
         try f.add("DJI_20261205125911_0003_D.MP4", "aaaa")
         let folder = f.dest.appendingPathComponent("2026-12-05")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data("bbbb".utf8).write(to: folder.appendingPathComponent("DJI_20261205125911_0003_D.MP4"))
+        let existing = folder.appendingPathComponent("DJI_20261205125911_0003_D.MP4")
+        try Data("bbbb".utf8).write(to: existing)
         let report = try CameraImport.importClips(from: f.camera, to: f.dest)
         #expect(report.copied == 1 && report.failed == 0)
+        #expect(try String(contentsOf: existing, encoding: .utf8) == "bbbb")
+        let landed = try #require(report.files[0].destination)
+        #expect(landed != existing.path)
+        #expect(URL(fileURLWithPath: landed).lastPathComponent.hasPrefix("DJI_20261205125911_0003_D-"))
+        #expect(try String(contentsOfFile: landed, encoding: .utf8) == "aaaa")
+        #expect(Set(tree(folder)) == [existing.lastPathComponent, URL(fileURLWithPath: landed).lastPathComponent])
     }
 
     @Test func failedCopyLeavesNoPartFile() throws {
@@ -238,11 +261,11 @@ private struct Fixture {
         let f = try Fixture()
         defer { f.cleanup() }
         let src = try f.add("DJI_20261205125911_0003_D.MP4", "only copy")
-        #expect(throws: PocketError.self) {
-            try CameraImport.importClips(from: f.camera, to: f.camera.appendingPathComponent("DCIM/100MEDIA"))
-        }
-        #expect(throws: PocketError.self) { try CameraImport.importClips(from: f.camera, to: f.camera) }
-        #expect(FileManager.default.fileExists(atPath: src.path))
+        let before = tree(f.camera)
+        expectOverlapRefusal { _ = try CameraImport.importClips(from: f.camera, to: f.camera.appendingPathComponent("DCIM/100MEDIA")) }
+        expectOverlapRefusal { _ = try CameraImport.importClips(from: f.camera, to: f.camera) }
+        #expect(tree(f.camera) == before)
+        #expect(try String(contentsOf: src, encoding: .utf8) == "only copy")
     }
 
     @Test func refusedImportCreatesNoFoldersOnTheCamera() throws {
@@ -266,8 +289,11 @@ private struct Fixture {
     @Test func volumeInsideTheDestinationIsRefused() throws {
         let f = try Fixture()
         defer { f.cleanup() }
-        try f.add("DJI_20261205125911_0003_D.MP4", "x")
-        #expect(throws: PocketError.self) { try CameraImport.importClips(from: f.camera, to: f.root) }
+        let src = try f.add("DJI_20261205125911_0003_D.MP4", "x")
+        let before = tree(f.camera), rootBefore = tree(f.root)
+        expectOverlapRefusal { _ = try CameraImport.importClips(from: f.camera, to: f.root) }
+        #expect(tree(f.camera) == before && tree(f.root) == rootBefore)
+        #expect(try String(contentsOf: src, encoding: .utf8) == "x")
     }
 
     @Test func symlinkedDestinationIntoTheVolumeIsRefusedAndClearKeepsTheFile() throws {
@@ -276,8 +302,10 @@ private struct Fixture {
         let src = try f.add("DJI_20261205125911_0003_D.MP4", "only copy")
         let link = f.root.appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: f.camera.appendingPathComponent("DCIM"))
-        #expect(throws: PocketError.self) { try CameraImport.importClips(from: f.camera, to: link) }
-        #expect(FileManager.default.fileExists(atPath: src.path))
+        let before = tree(f.camera.appendingPathComponent("DCIM"))
+        expectOverlapRefusal { _ = try CameraImport.importClips(from: f.camera, to: link) }
+        #expect(tree(f.camera.appendingPathComponent("DCIM")) == before)
+        #expect(try String(contentsOf: src, encoding: .utf8) == "only copy")
     }
 
     @Test func symlinkedDCIMIsRefused() throws {
@@ -302,7 +330,11 @@ private struct Fixture {
         try Data("b".utf8).write(to: outside.appendingPathComponent("DJI_20261205125912_0004_D.MP4"))
         try FileManager.default.createSymbolicLink(
             at: f.camera.appendingPathComponent("DCIM/200MEDIA"), withDestinationURL: outside)
-        #expect(CameraImport.clips(on: f.camera, all: false).count == 1)
+        let found = CameraImport.clips(on: f.camera, all: false)
+        #expect(found.count == 1)
+        #expect(found.first?.lastPathComponent == "DJI_20261205125911_0003_D.MP4")
+        #expect(found.first.map { CameraImport.resolved($0).hasPrefix(CameraImport.resolved(f.camera)) } == true)
+        #expect(found.allSatisfy { !$0.path.contains("200MEDIA") && !$0.path.contains("outside") })
     }
 
     @Test func sourceAndDestinationSameInodeFailsAndSurvivesClear() throws {
@@ -315,7 +347,8 @@ private struct Fixture {
         let report = try CameraImport.importClips(from: f.camera, to: f.dest)
         #expect(report.failed == 1 && report.skipped == 0)
         #expect(CameraImport.clear(report).cleared.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: src.path))
+        #expect(try String(contentsOf: src, encoding: .utf8) == "only copy")
+        #expect(try String(contentsOf: folder.appendingPathComponent(src.lastPathComponent), encoding: .utf8) == "only copy")
     }
 
     @Test func clearRefusesASourceOutsideTheVolume() throws {
