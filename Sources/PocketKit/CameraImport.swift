@@ -63,11 +63,12 @@ public enum CameraImport {
     /// DJI_* files under DCIM, media only unless `all` also takes the proxy and thumbnail sidecars.
     public static func clips(on volume: URL, all: Bool, limit: Int = .max) -> [URL] {
         let dcim = volume.appendingPathComponent("DCIM", isDirectory: true)
-        guard let walker = FileManager.default.enumerator(
+        guard !isSymlink(dcim), let walker = FileManager.default.enumerator(
             at: dcim, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
         else { return [] }
         var found: [URL] = []
         for case let url as URL in walker {
+            if isSymlink(url) { continue }
             guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
                   url.lastPathComponent.uppercased().hasPrefix("DJI_") else { continue }
             let ext = url.pathExtension.lowercased()
@@ -104,11 +105,48 @@ public enum CameraImport {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    static func isSymlink(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+    }
+
+    static func resolved(_ url: URL) -> String {
+        url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    static func isInside(_ path: String, _ parent: String) -> Bool {
+        path == parent || path.hasPrefix(parent.hasSuffix("/") ? parent : parent + "/")
+    }
+
+    static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        var x = stat(), y = stat()
+        guard stat(a.path, &x) == 0, stat(b.path, &y) == 0 else { return false }
+        return x.st_dev == y.st_dev && x.st_ino == y.st_ino
+    }
+
+    /// Refuses a destination that overlaps the volume, and a symlinked DCIM, so a copy can never be its own source.
+    static func preflight(volume: URL, root: URL) throws {
+        guard !isSymlink(volume.appendingPathComponent("DCIM", isDirectory: true)) else {
+            throw PocketError.notReady("DCIM is a symbolic link; refusing to import from it")
+        }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let v = resolved(volume), d = resolved(root)
+        if isInside(d, v) || isInside(v, d) {
+            throw PocketError.notReady("the destination and the camera volume overlap; choose a destination outside the volume")
+        }
+    }
+
     public static func importClips(
         from volume: URL, to root: URL, all: Bool = false, progress: (String) -> Void = { _ in }
-    ) -> ImportReport {
+    ) throws -> ImportReport {
+        try preflight(volume: volume, root: root)
         let results = clips(on: volume, all: all).map { source -> ImportResult in
-            progress(source.lastPathComponent)
+            let name = source.lastPathComponent
+            let safe = Sanitize.text(name, limit: 1024)
+            guard safe == name else {
+                return ImportResult(file: safe, source: safe, status: .failed, sizeBytes: 0, destination: nil,
+                                    error: "file name has characters outside printable ASCII; skipped")
+            }
+            progress(name)
             return importOne(source, root: root)
         }
         return ImportReport(volume: volume.path, destination: root.path, files: results)
@@ -128,6 +166,9 @@ public enum CameraImport {
             let size = try fileSize(source)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             if fm.fileExists(atPath: final.path) {
+                if sameFile(source, final) {
+                    return result(.failed, size, "the destination is the source file itself; skipped")
+                }
                 if try fileSize(final) == size, try sha256(final) == sha256(source) { return result(.skipped, size) }
                 return result(.failed, size, "a different file named \(name) is already in \(folder.lastPathComponent); not overwritten")
             }
@@ -169,9 +210,13 @@ public enum CameraImport {
     public static func clear(_ report: ImportReport) -> ClearReport {
         var cleared: [String] = []
         var failed: [String] = []
+        let volume = resolved(URL(fileURLWithPath: report.volume))
         for file in report.files where file.verified {
             let url = URL(fileURLWithPath: file.source)
             do {
+                guard isInside(resolved(url), volume), !isSymlink(url),
+                      !(file.destination.map { sameFile(url, URL(fileURLWithPath: $0)) } ?? false)
+                else { throw CocoaError(.fileReadUnknown) }
                 guard try fileSize(url) == file.sizeBytes else { throw CocoaError(.fileReadUnknown) }
                 try FileManager.default.removeItem(at: url)
                 cleared.append(file.file)

@@ -320,13 +320,13 @@ func importFromVolume(_ args: Arguments) throws {
     if let path = args.volume {
         volume = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
         guard CameraImport.isCameraVolume(volume) else {
-            throw PocketError.notReady("no DJI_* clips under \(volume.path)/DCIM")
+            throw PocketError.notReady("no DJI_* clips under \(Sanitize.text(volume.path, limit: 1024))/DCIM")
         }
     } else {
         let found = CameraImport.volumes()
         guard !found.isEmpty else { throw PocketError.notReady("no camera volume found under /Volumes; plug the camera in over USB-C") }
         guard found.count == 1 else {
-            throw PocketError.notReady("several camera volumes found, pass --volume: " + found.map(\.path).joined(separator: ", "))
+            throw PocketError.notReady("several camera volumes found, pass --volume: " + found.map { Sanitize.text($0.path, limit: 1024) }.joined(separator: ", "))
         }
         volume = found[0]
     }
@@ -336,7 +336,7 @@ func importFromVolume(_ args: Arguments) throws {
         throw PocketError.notReady("pass --yes to clear the camera without a terminal")
     }
 
-    let report = CameraImport.importClips(from: volume, to: root, all: args.all) { fail("importing \($0)") }
+    let report = try CameraImport.importClips(from: volume, to: root, all: args.all) { fail("importing \($0)") }
     var clearReport: ClearReport?
     if args.clear {
         let verified = report.files.filter(\.verified).count
@@ -367,7 +367,7 @@ func importFromVolume(_ args: Arguments) throws {
         }
         if report.files.isEmpty { print("no clips found") }
         print("copied \(report.copied), skipped \(report.skipped), failed \(report.failed); \(report.bytesCopied) bytes copied")
-        report.folders.forEach { print("into \($0)") }
+        report.folders.forEach { print("into \(Sanitize.text($0, limit: 1024))") }
         if let c = clearReport {
             print("cleared \(c.cleared.count) from the camera" + (c.clearFailed.isEmpty ? "" : ", \(c.clearFailed.count) could not be removed"))
         }
