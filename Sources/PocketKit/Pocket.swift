@@ -126,6 +126,9 @@ public final class Pocket {
         return snapshot
     }
 
+    /// Datagrams received so far; stops rising when the camera goes quiet.
+    public var datagramsReceived: Int { link.datagramsIn }
+
     public var snapshot: CameraSnapshot {
         CameraSnapshot(model: model?.name ?? "DJI camera", host: host, status: status)
     }

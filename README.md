@@ -83,6 +83,17 @@ $ pocket status --json
 
 `delete` takes exact clip names as `pocket clips` prints them, checks each against a fresh listing, asks for a y/N confirmation (or `--yes`), then lists the camera again and reports each clip as gone.
 
+## Menu bar app
+
+`Pocket Bar` puts the camera in your menu bar: a slashed camera icon when it can't be reached, a camera with the battery level when it's idle, and a red record dot with a running timer while it records. The menu has the camera's name, mode and battery, Start/Stop Recording, Take Photo, Recenter Gimbal, Video Mode, Photo Mode and Refresh. Errors show as plain lines in the menu.
+
+```
+Support/build-app.sh
+open ".build/Pocket Bar.app"
+```
+
+The script builds a release binary, wraps it in `.build/Pocket Bar.app` with the Bluetooth and local-network usage descriptions macOS requires, and signs it ad hoc. The app has no Dock icon and never takes focus. It polls every few seconds while the camera answers and retries with a growing delay (up to two minutes) while it doesn't. Pair the camera once with `pocket status` first; Pocket Bar uses the same cached address and pinned camera.
+
 ## Library
 
 ```swift
