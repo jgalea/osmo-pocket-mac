@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "PocketKit", targets: ["PocketKit"]),
         .executable(name: "pocket", targets: ["pocket"]),
+        .executable(name: "PocketBar", targets: ["PocketBar"]),
     ],
     dependencies: [
         .package(url: "https://github.com/erik-sutton95/OpenCine.git",
@@ -27,6 +28,9 @@ let package = Package(
                 ])
             ]
         ),
+        .target(name: "PocketBarCore", dependencies: ["PocketKit"]),
+        .executableTarget(name: "PocketBar", dependencies: ["PocketBarCore", "PocketKit"]),
+        .testTarget(name: "PocketBarCoreTests", dependencies: ["PocketBarCore", "PocketKit"]),
         .testTarget(
             name: "PocketKitTests",
             dependencies: ["PocketKit", .product(name: "OpenCineDJI", package: "OpenCine")]
