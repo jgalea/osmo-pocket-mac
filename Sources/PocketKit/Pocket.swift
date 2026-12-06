@@ -171,6 +171,9 @@ public final class Pocket {
             _ = try? await link.request(Commands.recordStop(seq: 0), timeout: ackTimeout, label: "record stop ack")
             if await wait(min(1, confirmTimeout), until: { $0.recordingReported && !$0.isRecording }) { return }
         } while Date() < deadline
+        guard status.recordingReported else {
+            throw PocketError.notReady("camera sent no recording state; stop not confirmed")
+        }
         throw PocketError.notConfirmed("camera still reports recording after stop")
     }
 

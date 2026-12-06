@@ -155,11 +155,7 @@ extension Pocket {
             try? await Task.sleep(for: .seconds(2))
         }
         if switched, !keepMode, let before {
-            if shotError == nil {
-                try? await setMode(before)
-            } else {
-                try await setMode(before)
-            }
+            try? await setMode(before)
         }
         if let shotError { throw shotError }
         return PhotoResult(stills: stills, modeBefore: before, modeAfter: mode)
