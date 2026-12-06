@@ -105,14 +105,20 @@ extension Pocket {
         guard PocketMode.offered(current: mode).contains(target) else {
             throw PocketError.notReady("\(target.label) is only reported, never set")
         }
+        // The camera sometimes acknowledges a mode change and stays put, so it's sent again
+        // every couple of seconds until the status push shows the new mode.
         let frame = Commands.setShootingMode(target.wire, model: model)
-        let reply = try? await link.request(frame, timeout: ackTimeout, label: "mode ack")
-        if let reply, !CameraReply.parse(reply.payload).isSuccess {
-            throw PocketError.notConfirmed("mode change refused: \(CameraReply.parse(reply.payload).message)")
-        }
-        guard await wait(modeTimeout, until: { ShootingMode.fromStatus($0.shootingMode) == target.wire }) else {
-            throw PocketError.notConfirmed("camera did not report \(target.label) after the mode change")
-        }
+        let deadline = Date().addingTimeInterval(modeTimeout)
+        repeat {
+            let reply = try? await link.request(frame, timeout: ackTimeout, label: "mode ack")
+            if let reply, !CameraReply.parse(reply.payload).isSuccess {
+                throw PocketError.notConfirmed("mode change refused: \(CameraReply.parse(reply.payload).message)")
+            }
+            if await wait(min(2.5, modeTimeout), until: { ShootingMode.fromStatus($0.shootingMode) == target.wire }) {
+                return
+            }
+        } while Date() < deadline
+        throw PocketError.notConfirmed("camera did not report \(target.label) after the mode change")
     }
 
     // MARK: - photo

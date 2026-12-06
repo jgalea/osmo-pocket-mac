@@ -27,7 +27,7 @@ public final class Pocket {
     private var actionCounter: UInt32 = 1
     var ackTimeout: TimeInterval = 4
     var confirmTimeout: TimeInterval = 5
-    var modeTimeout: TimeInterval = 8
+    var modeTimeout: TimeInterval = 12
     var stopTimeout: TimeInterval = 12
     var stillTimeout: TimeInterval = 8
     var mediaStub: (@MainActor () async throws -> [MediaFile])?
