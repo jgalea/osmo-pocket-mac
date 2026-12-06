@@ -42,6 +42,7 @@ pocket toggle [--json]
 pocket recenter
 pocket gimbal [follow|tilt-locked|fpv|direction-lock] [--json]
 pocket download <clip name>... | --today | --all [--to DIR] [--json]
+pocket import [--volume PATH] [--dest DIR] [--all] [--clear] [--eject] [--yes] [--json]
 pocket delete <clip name>... [--yes] [--json]
 pocket scan [--seconds N] [--json]
 pocket wifi-restore
@@ -80,6 +81,8 @@ $ pocket status --json
 `record` and `start` refuse a camera that is already recording or in a photo mode unless you pass `--force`. `wifi-restore` returns the camera to its own access point.
 
 `download` copies clips into `--to DIR` (the current directory by default). The camera only serves files on its own Wi-Fi, so your Mac leaves the home network for the length of the transfer and is offline until it ends: `pocket` reads the camera's Wi-Fi name and password over Bluetooth, joins it, downloads, then rejoins the network named in `pocket-home-wifi`, also when a step fails or you press Ctrl-C. Run it from the home network. `--today` takes the files whose names carry today's date, `--all` everything in the camera's newest listing. Progress goes to stderr. Each file is written under a temporary name and moved into place once its size matches the camera's listing; a file already in `DIR` at that size is skipped, so a rerun picks up where the last one stopped. The camera stays on its own access point afterwards and the next command puts it back on your network.
+
+`import` works over USB-C instead of Wi-Fi. Plugged in, the camera mounts as a drive; `pocket import` finds it under `/Volumes` by its contents (a `DCIM` folder holding `DJI_*` files), or takes `--volume PATH`, and zero or several matches stop with an error. Each clip not already on the Mac is copied to `~/Movies/Osmo/YYYY-MM-DD/` (the date in the file name, else the file's creation date; `--dest DIR` changes the root). MP4, JPG and DNG are copied; `--all` adds the `.LRF` and `.THM` sidecars. A copy counts only after its size and SHA-256 match the source. A file already there with the same size and SHA-256 is skipped, and a different file with the same name is left alone and reported as failed. `--clear` then deletes the verified sources from the camera after a y/N confirmation (`--yes` without a terminal), and never anything that failed to verify. `--eject` runs `diskutil eject` at the end. The exit code is 1 if any file failed.
 
 `delete` takes exact clip names as `pocket clips` prints them, checks each against a fresh listing, asks for a y/N confirmation (or `--yes`), then lists the camera again and reports each clip as gone.
 

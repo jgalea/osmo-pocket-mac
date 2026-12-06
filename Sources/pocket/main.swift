@@ -20,6 +20,11 @@ commands:
   download NAME...|--today|--all [--to DIR] [--json]
                                    copy clips over the camera's own Wi-Fi to DIR (default: current
                                    directory); this Mac is offline during the transfer
+  import  [--volume PATH] [--dest DIR] [--all] [--clear] [--eject] [--yes] [--json]
+                                   with the camera plugged in over USB-C, copy every clip not already
+                                   on this Mac into DIR/YYYY-MM-DD (default ~/Movies/Osmo), verifying
+                                   each copy by size and SHA-256; --clear then deletes the verified
+                                   sources from the camera; --all also takes .LRF/.THM sidecars
   delete NAME... [--yes]           delete clips by exact name, after a y/N confirmation
   scan   [--seconds N] [--json]    find cameras over Bluetooth
   wifi-restore                     put the camera back on its own access point
@@ -52,6 +57,10 @@ struct Arguments {
     var today = false
     var all = false
     var to: String?
+    var volume: String?
+    var dest: String?
+    var clear = false
+    var eject = false
     var seconds: Double?
     var name: String?
     var clips: [String] = []
@@ -75,7 +84,15 @@ struct Arguments {
                 guard let v = rest.popFirst(), !v.isEmpty else { return nil }
                 name = v
             case "--today" where command == "download": today = true
-            case "--all" where command == "download": all = true
+            case "--all" where command == "download" || command == "import": all = true
+            case "--clear" where command == "import": clear = true
+            case "--eject" where command == "import": eject = true
+            case "--volume" where command == "import":
+                guard let v = rest.popFirst(), !v.isEmpty else { return nil }
+                volume = v
+            case "--dest" where command == "import":
+                guard let v = rest.popFirst(), !v.isEmpty else { return nil }
+                dest = v
             case "--to" where command == "download":
                 guard let v = rest.popFirst(), !v.isEmpty else { return nil }
                 to = v
@@ -138,6 +155,8 @@ func run(_ args: Arguments) async throws {
         print("cached camera address and pinned camera cleared")
     case "download":
         try await download(args, options)
+    case "import":
+        try importFromVolume(args)
     case "wifi-restore":
         try await Pocket.restoreWiFi(options)
         print("camera Wi-Fi back to its own access point")
@@ -294,6 +313,67 @@ func download(_ args: Arguments, _ options: Pocket.ConnectOptions) async throws 
         }
     }
     if !report.succeeded { exit(1) }
+}
+
+func importFromVolume(_ args: Arguments) throws {
+    let volume: URL
+    if let path = args.volume {
+        volume = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+        guard CameraImport.isCameraVolume(volume) else {
+            throw PocketError.notReady("no DJI_* clips under \(volume.path)/DCIM")
+        }
+    } else {
+        let found = CameraImport.volumes()
+        guard !found.isEmpty else { throw PocketError.notReady("no camera volume found under /Volumes; plug the camera in over USB-C") }
+        guard found.count == 1 else {
+            throw PocketError.notReady("several camera volumes found, pass --volume: " + found.map(\.path).joined(separator: ", "))
+        }
+        volume = found[0]
+    }
+    let root = args.dest.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies/Osmo", isDirectory: true)
+    if args.clear, !args.yes, isatty(STDIN_FILENO) == 0 {
+        throw PocketError.notReady("pass --yes to clear the camera without a terminal")
+    }
+
+    let report = CameraImport.importClips(from: volume, to: root, all: args.all) { fail("importing \($0)") }
+    var clearReport: ClearReport?
+    if args.clear {
+        let verified = report.files.filter(\.verified).count
+        if verified == 0 {
+            fail("nothing verified; nothing to clear")
+        } else {
+            var confirmed = args.yes
+            if !confirmed {
+                FileHandle.standardError.write(Data(
+                    "Delete \(verified) verified clip(s) from the camera? [y/N] ".utf8))
+                confirmed = ["y", "yes"].contains(readLine()?.lowercased() ?? "")
+            }
+            if confirmed { clearReport = CameraImport.clear(report) } else { fail("nothing cleared") }
+        }
+    }
+    let ejected = args.eject ? CameraImport.eject(volume) : nil
+
+    if args.json {
+        struct Output: Encodable {
+            let report: ImportReport
+            let cleared: ClearReport?
+            let ejected: Bool?
+        }
+        try printJSON(Output(report: report, cleared: clearReport, ejected: ejected))
+    } else {
+        for f in report.files {
+            print("\(f.file)\t\(f.status.rawValue)\t\(f.sizeBytes) bytes" + (f.error.map { "\t\($0)" } ?? ""))
+        }
+        if report.files.isEmpty { print("no clips found") }
+        print("copied \(report.copied), skipped \(report.skipped), failed \(report.failed); \(report.bytesCopied) bytes copied")
+        report.folders.forEach { print("into \($0)") }
+        if let c = clearReport {
+            print("cleared \(c.cleared.count) from the camera" + (c.clearFailed.isEmpty ? "" : ", \(c.clearFailed.count) could not be removed"))
+        }
+        if let ejected { print(ejected ? "ejected" : "eject failed") }
+    }
+    if report.failed > 0 || clearReport?.clearFailed.isEmpty == false || ejected == false { exit(1) }
 }
 
 let raw = Array(CommandLine.arguments.dropFirst())
