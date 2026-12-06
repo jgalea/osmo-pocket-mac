@@ -41,6 +41,7 @@ pocket mode [video|photo|slowmo|timelapse|hyperlapse|supernight] [--json]
 pocket toggle [--json]
 pocket recenter
 pocket gimbal [follow|tilt-locked|fpv|direction-lock] [--json]
+pocket download <clip name>... | --today | --all [--to DIR] [--json]
 pocket delete <clip name>... [--yes] [--json]
 pocket scan [--seconds N] [--json]
 pocket wifi-restore
@@ -78,6 +79,8 @@ $ pocket status --json
 
 `record` and `start` refuse a camera that is already recording or in a photo mode unless you pass `--force`. `wifi-restore` returns the camera to its own access point.
 
+`download` copies clips into `--to DIR` (the current directory by default). The camera only serves files on its own Wi-Fi, so your Mac leaves the home network for the length of the transfer and is offline until it ends: `pocket` reads the camera's Wi-Fi name and password over Bluetooth, joins it, downloads, then rejoins the network named in `pocket-home-wifi`, also when a step fails or you press Ctrl-C. Run it from the home network. `--today` takes the files whose names carry today's date, `--all` everything in the camera's newest listing. Progress goes to stderr. Each file is written under a temporary name and moved into place once its size matches the camera's listing; a file already in `DIR` at that size is skipped, so a rerun picks up where the last one stopped. The camera stays on its own access point afterwards and the next command puts it back on your network.
+
 `delete` takes exact clip names as `pocket clips` prints them, checks each against a fresh listing, asks for a y/N confirmation (or `--yes`), then lists the camera again and reports each clip as gone.
 
 ## Library
@@ -97,16 +100,19 @@ try await camera.recenter()
 try await camera.setGimbalMode(.follow)
 let removed = try await camera.delete(["DJI_0001.MP4"])
 camera.close()
+
+let report = try await Pocket.download(.today, to: URL(fileURLWithPath: "clips"))
 ```
 
 `Pocket.discover()` scans over Bluetooth, `Pocket.restoreWiFi()` and `Pocket.forgetWiFi()` undo the station setup. `Pocket.ConnectOptions` carries the name filter, cache location and a progress callback. Everything the library returns from the camera is reduced to printable ASCII.
 
 ## Notes
 
-- The commands used are status, clip listing, delete, record start/stop, the photo shutter, capture mode, gimbal recenter and gimbal mode, and the Wi-Fi role.
+- The commands used are status, clip listing, download, delete, record start/stop, the photo shutter, capture mode, gimbal recenter and gimbal mode, and the Wi-Fi role.
 - `mode` offers the capture modes in OpenCine's mode table; Live Photo shows when the camera is already in it.
 - `delete` only sends a clip's handle when the listing names that clip exactly once and its handle is unique, following OpenCine's delete rule.
-- Your Wi-Fi details are read from the Keychain into memory and sent to the camera over Bluetooth. They are never printed or written to disk.
+- Your Wi-Fi details are read from the Keychain into memory and sent to the camera over Bluetooth. The camera's own Wi-Fi password is read over Bluetooth and handed to macOS to join. Neither is printed or written to disk.
+- macOS shows Wi-Fi network names to apps with Location Services access. Allow it for your terminal app so `download` finds the camera's network by name; the switch back home is checked by address either way.
 
 ## Licence
 
