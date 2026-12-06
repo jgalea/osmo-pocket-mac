@@ -114,7 +114,7 @@ private struct Fixture {
         #expect(again.copied == 0 && again.skipped == 1 && again.failed == 0)
     }
 
-    @Test func sameNameDifferentContentIsNeverOverwritten() throws {
+    @Test func sameNameDifferentContentIsImportedUnderADistinctName() throws {
         let f = try Fixture()
         defer { f.cleanup() }
         try f.add("DJI_20261205125911_0003_D.MP4", "camera version")
@@ -123,9 +123,13 @@ private struct Fixture {
         let existing = folder.appendingPathComponent("DJI_20261205125911_0003_D.MP4")
         try Data("other file!!!".utf8).write(to: existing)
         let report = try CameraImport.importClips(from: f.camera, to: f.dest)
-        #expect(report.failed == 1 && report.copied == 0)
+        #expect(report.copied == 1 && report.failed == 0)
         #expect(try String(contentsOf: existing, encoding: .utf8) == "other file!!!")
-        #expect(report.files[0].error?.contains("not overwritten") == true)
+        let renamed = try #require(report.files[0].destination)
+        #expect(renamed != existing.path && renamed.hasSuffix(".MP4") && renamed.contains("DJI_20261205125911_0003_D-"))
+        #expect(try String(contentsOfFile: renamed, encoding: .utf8) == "camera version")
+        let again = try CameraImport.importClips(from: f.camera, to: f.dest)
+        #expect(again.skipped == 1 && again.copied == 0 && again.failed == 0)
     }
 
     @Test func sameSizeDifferentContentIsACollisionToo() throws {
@@ -135,7 +139,21 @@ private struct Fixture {
         let folder = f.dest.appendingPathComponent("2026-12-05")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("bbbb".utf8).write(to: folder.appendingPathComponent("DJI_20261205125911_0003_D.MP4"))
-        #expect(try CameraImport.importClips(from: f.camera, to: f.dest).failed == 1)
+        let report = try CameraImport.importClips(from: f.camera, to: f.dest)
+        #expect(report.copied == 1 && report.failed == 0)
+    }
+
+    @Test func failedCopyLeavesNoPartFile() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let src = try f.add("DJI_20261205125911_0003_D.MP4", "payload")
+        let folder = f.dest.appendingPathComponent("2026-12-05")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: src.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: src.path) }
+        let result = CameraImport.importOne(src, root: f.dest)
+        #expect(result.status == .failed)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 }
 
@@ -145,11 +163,10 @@ private struct Fixture {
         defer { f.cleanup() }
         let good = try f.add("DJI_20261205125911_0003_D.MP4", "good")
         let skipped = try f.add("DJI_20261205125912_0004_D.MP4", "dup")
-        let clash = try f.add("DJI_20261205125913_0005_D.MP4", "camera")
+        let clash = try f.add("DJI_20261205125913_0005_D\u{1B}.MP4", "camera")
         let folder = f.dest.appendingPathComponent("2026-12-05")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("dup".utf8).write(to: folder.appendingPathComponent("DJI_20261205125912_0004_D.MP4"))
-        try Data("mac".utf8).write(to: folder.appendingPathComponent("DJI_20261205125913_0005_D.MP4"))
         let report = try CameraImport.importClips(from: f.camera, to: f.dest)
         #expect(report.copied == 1 && report.skipped == 1 && report.failed == 1)
         let cleared = CameraImport.clear(report)
@@ -157,6 +174,45 @@ private struct Fixture {
         #expect(!FileManager.default.fileExists(atPath: good.path))
         #expect(!FileManager.default.fileExists(atPath: skipped.path))
         #expect(FileManager.default.fileExists(atPath: clash.path))
+    }
+
+    @Test func clearingMediaTakesItsSidecarsButNotOthers() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let media = try f.add("DJI_20261205125911_0003_D.MP4", "video")
+        let lrf = try f.add("DJI_20261205125911_0003_D.LRF", "proxy")
+        let thm = try f.add("DJI_20261205125911_0003_D.THM", "thumb")
+        let other = try f.add("DJI_20261205125912_0004_D.LRF", "other proxy")
+        let report = try CameraImport.importClips(from: f.camera, to: f.dest)
+        let cleared = CameraImport.clear(report)
+        #expect(cleared.clearFailed.isEmpty)
+        #expect(cleared.cleared.sorted() == [lrf, media, thm].map(\.lastPathComponent).sorted())
+        #expect(!FileManager.default.fileExists(atPath: lrf.path) && !FileManager.default.fileExists(atPath: thm.path))
+        #expect(FileManager.default.fileExists(atPath: other.path))
+    }
+
+    @Test func clearWithAllDoesNotReportSidecarsAsFailed() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.add("DJI_20261205125911_0003_D.MP4", "video")
+        try f.add("DJI_20261205125911_0003_D.LRF", "proxy")
+        try f.add("DJI_20261205125911_0003_D.THM", "thumb")
+        let cleared = CameraImport.clear(try CameraImport.importClips(from: f.camera, to: f.dest, all: true))
+        #expect(cleared.cleared.count == 3 && cleared.clearFailed.isEmpty)
+    }
+
+    @Test func aSidecarThatFailedToImportIsKept() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let media = try f.add("DJI_20261205125911_0003_D.MP4", "video")
+        let lrf = try f.add("DJI_20261205125911_0003_D.LRF", "proxy")
+        let results = [
+            ImportResult(file: media.lastPathComponent, source: media.path, status: .copied, sizeBytes: 5, destination: nil, error: nil),
+            ImportResult(file: lrf.lastPathComponent, source: lrf.path, status: .failed, sizeBytes: 5, destination: nil, error: "e"),
+        ]
+        _ = CameraImport.clear(ImportReport(volume: f.camera.path, destination: f.dest.path, files: results))
+        #expect(!FileManager.default.fileExists(atPath: media.path))
+        #expect(FileManager.default.fileExists(atPath: lrf.path))
     }
 
     @Test func sourceThatChangedAfterVerifyIsKept() throws {
@@ -187,6 +243,24 @@ private struct Fixture {
         }
         #expect(throws: PocketError.self) { try CameraImport.importClips(from: f.camera, to: f.camera) }
         #expect(FileManager.default.fileExists(atPath: src.path))
+    }
+
+    @Test func refusedImportCreatesNoFoldersOnTheCamera() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.add("DJI_20261205125911_0003_D.MP4", "x")
+        let inside = f.camera.appendingPathComponent("NEWDIR/deeper")
+        #expect(throws: PocketError.self) { try CameraImport.importClips(from: f.camera, to: inside) }
+        #expect(!FileManager.default.fileExists(atPath: f.camera.appendingPathComponent("NEWDIR").path))
+    }
+
+    @Test func overlapCheckIgnoresCase() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.add("DJI_20261205125911_0003_D.MP4", "x")
+        let shouted = f.volumes.appendingPathComponent("card/DCIM/new")
+        #expect(throws: PocketError.self) { try CameraImport.importClips(from: f.camera, to: shouted) }
+        #expect(!FileManager.default.fileExists(atPath: f.camera.appendingPathComponent("DCIM/new").path))
     }
 
     @Test func volumeInsideTheDestinationIsRefused() throws {

@@ -128,11 +128,22 @@ public enum CameraImport {
         guard !isSymlink(volume.appendingPathComponent("DCIM", isDirectory: true)) else {
             throw PocketError.notReady("DCIM is a symbolic link; refusing to import from it")
         }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let v = resolved(volume), d = resolved(root)
+        let v = resolved(volume).lowercased(), d = resolvedAllowingMissing(root).lowercased()
         if isInside(d, v) || isInside(v, d) {
             throw PocketError.notReady("the destination and the camera volume overlap; choose a destination outside the volume")
         }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    /// Resolves the nearest existing parent, then appends the components that don't exist yet.
+    static func resolvedAllowingMissing(_ url: URL) -> String {
+        var existing = url.standardizedFileURL
+        var tail: [String] = []
+        while !FileManager.default.fileExists(atPath: existing.path), existing.path != "/" {
+            tail.insert(existing.lastPathComponent, at: 0)
+            existing = existing.deletingLastPathComponent()
+        }
+        return tail.reduce(resolved(existing)) { ($0 as NSString).appendingPathComponent($1) }
     }
 
     public static func importClips(
@@ -155,13 +166,14 @@ public enum CameraImport {
     static func importOne(_ source: URL, root: URL) -> ImportResult {
         let name = source.lastPathComponent
         let folder = root.appendingPathComponent(dateFolder(for: source), isDirectory: true)
-        let final = folder.appendingPathComponent(name)
-        let part = folder.appendingPathComponent(".\(name).part")
+        var final = folder.appendingPathComponent(name)
         func result(_ status: ImportResult.Status, _ size: UInt64, _ error: String? = nil) -> ImportResult {
             ImportResult(file: name, source: source.path, status: status, sizeBytes: size,
                          destination: status == .failed ? nil : final.path, error: error)
         }
         let fm = FileManager.default
+        var part: URL?
+        defer { if let part { try? fm.removeItem(at: part) } }
         do {
             let size = try fileSize(source)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -169,16 +181,28 @@ public enum CameraImport {
                 if sameFile(source, final) {
                     return result(.failed, size, "the destination is the source file itself; skipped")
                 }
-                if try fileSize(final) == size, try sha256(final) == sha256(source) { return result(.skipped, size) }
-                return result(.failed, size, "a different file named \(name) is already in \(folder.lastPathComponent); not overwritten")
+                let sourceHash = try sha256(source)
+                if try fileSize(final) == size, try sha256(final) == sourceHash { return result(.skipped, size) }
+                let ext = (name as NSString).pathExtension
+                let stem = (name as NSString).deletingPathExtension
+                final = folder.appendingPathComponent("\(stem)-\(sourceHash.prefix(8))" + (ext.isEmpty ? "" : ".\(ext)"))
+                if fm.fileExists(atPath: final.path) {
+                    if sameFile(source, final) {
+                        return result(.failed, size, "the destination is the source file itself; skipped")
+                    }
+                    if try fileSize(final) == size, try sha256(final) == sourceHash { return result(.skipped, size) }
+                    return result(.failed, size, "a different file named \(final.lastPathComponent) is already in \(folder.lastPathComponent); not overwritten")
+                }
             }
-            try? fm.removeItem(at: part)
-            let sourceHash = try copy(source, to: part)
-            defer { try? fm.removeItem(at: part) }
-            guard try fileSize(part) == size, try sha256(part) == sourceHash, try fileSize(source) == size else {
+            let partFile = folder.appendingPathComponent(".\(final.lastPathComponent).part")
+            part = partFile
+            try? fm.removeItem(at: partFile)
+            let sourceHash = try copy(source, to: partFile)
+            guard try fileSize(partFile) == size, try sha256(partFile) == sourceHash, try fileSize(source) == size else {
                 return result(.failed, size, "copy did not match the source (size or SHA-256)")
             }
-            try fm.moveItem(at: part, to: final)
+            try fm.moveItem(at: partFile, to: final)
+            part = nil
             return result(.copied, size)
         } catch {
             return result(.failed, 0, Sanitize.text("\(error.localizedDescription)", limit: 200))
@@ -207,24 +231,49 @@ public enum CameraImport {
     }
 
     /// Deletes only the sources whose copy verified, and only while the source still has the size that was verified.
+    /// A cleared media file takes its same-stem proxy and thumbnail sidecars with it.
     public static func clear(_ report: ImportReport) -> ClearReport {
         var cleared: [String] = []
         var failed: [String] = []
+        var removed: Set<String> = []
         let volume = resolved(URL(fileURLWithPath: report.volume))
+        let unverified = Set(report.files.filter { !$0.verified }.map(\.source))
         for file in report.files where file.verified {
             let url = URL(fileURLWithPath: file.source)
+            if removed.contains(url.path) { continue }
             do {
                 guard isInside(resolved(url), volume), !isSymlink(url),
                       !(file.destination.map { sameFile(url, URL(fileURLWithPath: $0)) } ?? false)
                 else { throw CocoaError(.fileReadUnknown) }
                 guard try fileSize(url) == file.sizeBytes else { throw CocoaError(.fileReadUnknown) }
                 try FileManager.default.removeItem(at: url)
+                removed.insert(url.path)
                 cleared.append(file.file)
             } catch {
                 failed.append(file.file)
+                continue
+            }
+            guard mediaExtensions.contains(url.pathExtension.lowercased()) else { continue }
+            for sidecar in sidecars(of: url) where !unverified.contains(sidecar.path) && !removed.contains(sidecar.path) {
+                guard isInside(resolved(sidecar), volume), !isSymlink(sidecar),
+                      (try? sidecar.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                      (try? FileManager.default.removeItem(at: sidecar)) != nil
+                else { continue }
+                removed.insert(sidecar.path)
+                cleared.append(sidecar.lastPathComponent)
             }
         }
         return ClearReport(cleared: cleared, clearFailed: failed)
+    }
+
+    static func sidecars(of media: URL) -> [URL] {
+        let folder = media.deletingLastPathComponent()
+        let stem = media.deletingPathExtension().lastPathComponent.lowercased()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.filter {
+            let n = $0 as NSString
+            return n.deletingPathExtension.lowercased() == stem && sidecarExtensions.contains(n.pathExtension.lowercased())
+        }.sorted().map { folder.appendingPathComponent($0) }
     }
 
     public static func eject(_ volume: URL) -> Bool {

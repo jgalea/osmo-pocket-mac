@@ -13,6 +13,7 @@ final class CameraController {
     private var lastDatagrams = -1
     private var quietPolls = 0
     private var loop: Task<Void, Never>?
+    private var generation = 0
 
     init(onChange: @escaping (BarState) -> Void) {
         self.onChange = onChange
@@ -20,10 +21,13 @@ final class CameraController {
 
     func start() {
         loop?.cancel()
+        generation += 1
+        let gen = generation
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self else { return }
-                await self.poll()
+                guard let self, self.generation == gen else { return }
+                await self.poll(gen)
+                guard self.generation == gen else { return }
                 let delay = PollSchedule.delay(
                     reachable: self.camera != nil, recording: self.state.isRecording, failures: self.failures)
                 try? await Task.sleep(for: .seconds(delay))
@@ -39,6 +43,7 @@ final class CameraController {
 
     func stop() {
         loop?.cancel()
+        generation += 1
         camera?.close()
         camera = nil
     }
@@ -55,8 +60,10 @@ final class CameraController {
         case .refresh, .quit: return
         }
         loop?.cancel()
+        generation += 1
+        let gen = generation
         state.busy = label
-        state.error = nil
+        state.actionError = nil
         Task { [weak self] in
             do {
                 switch action {
@@ -73,34 +80,48 @@ final class CameraController {
                 case .refresh, .quit: break
                 }
             } catch {
-                self?.state.error = plainMessage(for: error)
+                if let self, self.generation == gen { self.showActionError(plainMessage(for: error)) }
             }
-            guard let self else { return }
+            guard let self, self.generation == gen else { return }
             self.state.busy = nil
             self.state.snapshot = self.camera?.snapshot ?? self.state.snapshot
             self.start()
         }
     }
 
-    private func poll() async {
+    private func showActionError(_ message: String) {
+        state.actionError = message
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            if self?.state.actionError == message { self?.state.actionError = nil }
+        }
+    }
+
+    private func poll(_ gen: Int) async {
         if camera == nil {
             state.connecting = true
-            defer { state.connecting = false }
+            defer { if generation == gen { state.connecting = false } }
             do {
                 var options = Pocket.ConnectOptions()
                 options.scanSeconds = 6
-                camera = try await Pocket.connect(options)
+                let connected = try await Pocket.connect(options)
+                guard generation == gen else {
+                    connected.close()
+                    return
+                }
+                camera = connected
                 lastDatagrams = -1
                 quietPolls = 0
             } catch is CancellationError {
                 return
             } catch {
-                markUnreachable(plainMessage(for: error))
+                if generation == gen { markUnreachable(plainMessage(for: error)) }
                 return
             }
         }
-        guard let camera else { return }
+        guard let camera, generation == gen else { return }
         let snapshot = await camera.status(timeout: 2)
+        guard generation == gen else { return }
         let received = camera.datagramsReceived
         quietPolls = received == lastDatagrams ? quietPolls + 1 : 0
         lastDatagrams = received

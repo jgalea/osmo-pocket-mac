@@ -10,12 +10,16 @@ public struct BarState: Equatable, Sendable {
     public var connecting = false
     public var busy: String?
     public var error: String?
+    /// A failed menu action. Polling never touches it; it clears on the next action or after a while.
+    public var actionError: String?
 
-    public init(snapshot: CameraSnapshot? = nil, connecting: Bool = false, busy: String? = nil, error: String? = nil) {
+    public init(snapshot: CameraSnapshot? = nil, connecting: Bool = false, busy: String? = nil, error: String? = nil,
+                actionError: String? = nil) {
         self.snapshot = snapshot
         self.connecting = connecting
         self.busy = busy
         self.error = error
+        self.actionError = actionError
     }
 
     public var isRecording: Bool { snapshot?.isRecording == true }
@@ -95,7 +99,7 @@ public struct BarModel: Equatable, Sendable {
             [MenuItem(action: .refresh, title: "Refresh", enabled: !state.connecting && !busy, checked: false),
              MenuItem(action: .quit, title: "Quit Pocket Bar", enabled: true, checked: false)],
         ]
-        return BarModel(icon: icon, statusLines: lines, errorLine: state.error, groups: groups)
+        return BarModel(icon: icon, statusLines: lines, errorLine: state.actionError ?? state.error, groups: groups)
     }
 }
 

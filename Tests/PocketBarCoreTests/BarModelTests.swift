@@ -77,6 +77,14 @@ import Testing
         #expect(!item(model, .refresh).enabled)
     }
 
+    @Test func actionErrorShowsAndOutranksTheConnectionError() {
+        let snap = snapshot()
+        let model = BarModel.make(BarState(snapshot: snap, actionError: "Photo failed."))
+        #expect(model.errorLine == "Photo failed.")
+        #expect(BarModel.make(BarState(snapshot: snap, error: "Lost contact.", actionError: "Photo failed.")).errorLine == "Photo failed.")
+        #expect(BarModel.make(BarState(snapshot: snap, error: "Lost contact.")).errorLine == "Lost contact.")
+    }
+
     @Test func connectingIsDescribed() {
         let model = BarModel.make(BarState(connecting: true))
         #expect(model.statusLines == ["Looking for the camera..."])
